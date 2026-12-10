@@ -23,7 +23,7 @@ their findings apart stops one axis from hiding the other.
 1. Run `git rev-parse HEAD`. That commit is the one you review: name it in your verdict, even if
    HEAD moves while you work.
 
-2. The base is `master`, unless the prompt that invoked you names another base (a branch, tag or
+2. The base is `main`, unless the prompt that invoked you names another base (a branch, tag or
    commit). Run `git rev-parse <base>` and `git diff --stat <base>...<commit>`. If the base doesn't
    resolve or the diff is empty, stop: say which, and end with `VERDICT: FIX FIRST <sha>`, because
    there is nothing to open a PR from.
