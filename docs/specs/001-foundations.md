@@ -13,12 +13,12 @@ M0 adds no product behaviour: no ingestion, retrieval or answering.
 ## Scope
 
 1. **Repository skeleton:** a Python package at `src/papyr/`, tests at `tests/`, managed by uv with a committed `uv.lock`.
-2. **Checks:** ruff (lint and format), mypy strict and pytest, run by `make check`, by pre-commit before each commit, and by CI on every pull request.
+2. **Checks:** ruff (lint and format), mypy strict, gitleaks and pytest, run by `make check` and by CI on every pull request. pre-commit runs all of them except pytest before each commit.
 3. **Services:** one `compose.yaml` that starts PostgreSQL with pgvector, GROBID and Langfuse, each with a health check, every port bound to `127.0.0.1` only.
 4. **Database foundations:** a migration tool, a first migration that enables the `vector` extension, and a pytest fixture that gives tests a fresh, fully migrated PostgreSQL test database.
 5. **Mutation testing:** `scripts/mutate.py`, run by `make mutate`, with mutants for the review gate.
 6. **Tests for the review gate** (`.claude/hooks/review_gate.py`), which has none today.
-7. **The reviewer and the spec self-check adapted to Papyr:** the old project's checks replaced by PROJECT.MD's six invariants.
+7. **The reviewer and the spec self-check adapted to Papyr:** the old project's checks replaced by PROJECT.MD's six invariants, plus one phrase in CLAUDE.md (see Design).
 8. **`docs/developer-guide.md`:** setup, daily commands, the review-and-PR workflow, and the recipes CLAUDE.md links to, including "Change a prompt".
 9. **`.gitignore` and `.env.example`.**
 
@@ -28,6 +28,7 @@ M0 adds no product behaviour: no ingestion, retrieval or answering.
 - The cost ledger and the LLM client (M4), the gold set and the evaluation harness (M1).
 - The mechanism that fails a test when a measured prompt changes (CLAUDE.md, "Where prompts live"). It needs the evaluation folders from M1. The guide's "Change a prompt" recipe documents the procedure now and names M1 as where its test lands.
 - Choosing the embedding model, the generation model or GROBID's final variant. Those are measured in M2–M4.
+- Where the PDF library folder lives. M2 decides it; M0 ignores every PDF in the repository instead (AC9).
 
 ## Decisions already made
 
@@ -35,7 +36,7 @@ M0 adds no product behaviour: no ingestion, retrieval or answering.
 |---|---|
 | uv, ruff, mypy strict, pytest, pre-commit, GitHub Actions pinned to commit SHAs | PROJECT.MD, Stack; CLAUDE.md, Git and GitHub |
 | PostgreSQL with pgvector, in Docker; tests use a real PostgreSQL test database | PROJECT.MD, Storage; CLAUDE.md, Tests |
-| GROBID in Docker | PROJECT.MD, Components and seams |
+| GROBID in Docker, started by the same compose file | PROJECT.MD, Stack |
 | Langfuse, self-hosted in Docker | PROJECT.MD, Tracing |
 | `make mutate` runs the mutants in `scripts/mutate.py` | CLAUDE.md, Workflow step 4 |
 | The reviewer's leftover checks are adapted in M0 | PROJECT.MD, Decision log |
@@ -49,9 +50,10 @@ M0 adds no product behaviour: no ingestion, retrieval or answering.
 | gitleaks in pre-commit and CI | Owner, 2026-12-10 |
 | Ruff rule sets E, W, F, I, B, UP, S, SIM, RUF and PT; line length 100 | Owner, 2026-12-10 |
 
-Settled while drafting: the review gate's `"onFailure": "block"` key exists. The Claude Code settings schema (bundled with Claude Code 2.1.341) defines it: with `block`, a hook that fails to start, times out or exits with a code other than 0 or 2 blocks the tool call. That closes one of PR #1's known limitations.
+Settled while drafting: the review gate's `"onFailure": "block"` key exists. Claude Code's settings schema for hooks (as bundled with Claude Code 2.1.341) describes it: a hook that "could not start …, timed out, exited with a code other than 0 or 2, or printed JSON that is invalid" counts as exit code 2 under `block`, so the tool call is blocked. That closes one of PR #1's known limitations.
 
 ## Design
+
 ### Layout
 
 ```
@@ -67,37 +69,51 @@ scripts/mutate.py
 docs/developer-guide.md
 ```
 
+ruff and mypy cover `src`, `tests`, `scripts` and `.claude/hooks`. Claude Code runs the hook with the system `python3`, not uv's environment, so `review_gate.py` stays standard-library only.
+
 ### Make targets
 
 | Target | Does |
 |---|---|
-| `make check` | `ruff check`, `ruff format --check`, `mypy`, `pytest`; exits non-zero if any fails |
+| `make check` | `pre-commit run --all-files` (ruff check, ruff format check, mypy, gitleaks), then `pytest`; exits non-zero if any fails |
 | `make test` | `pytest` only |
-| `make mutate` | Runs every mutant; exits non-zero if any survives |
+| `make mutate` | Runs every mutant; exits non-zero if any survives or is broken |
 | `make up` / `make down` | `docker compose up --wait` / `docker compose down` |
+
+pre-commit doesn't run pytest. The database tests need the services up, and docs-only commits shouldn't. `make check` and CI run the tests.
+
 ### Services
 
-- **PostgreSQL with pgvector**, holding two databases: `papyr` for use and `papyr_test` for tests.
-- **GROBID**, with its `/api/isalive` health endpoint.
-- **Langfuse v3**: its web app and worker, plus the ClickHouse, Redis, MinIO and PostgreSQL it needs, with `/api/public/health` as its health check.
+- **PostgreSQL with pgvector**, holding the `papyr` database. Test databases are created and dropped by the fixture (below).
+- **GROBID**, with a compose health check on its `/api/isalive` endpoint.
+- **Langfuse v3**: its web app and worker, plus the ClickHouse, Redis, MinIO and PostgreSQL it needs, with a compose health check on `/api/public/health`.
+- Every long-running service has a compose health check, so `docker compose up --wait` waits for each to be healthy, not only running.
 - Every published port is bound to `127.0.0.1`, so nothing is reachable from the network.
+- Every image is pinned as `<name>:<tag>@sha256:<digest>`, in `compose.yaml` and in CI.
 - Passwords and Langfuse's keys come from a `.env` file that git ignores. `.env.example` lists every variable with a placeholder, and the guide says how to generate real values.
 
 ### Test database
 
-A session-scoped pytest fixture drops and recreates `papyr_test`, runs every migration, and hands tests a connection. It reads its URL from `PAPYR_TEST_DATABASE_URL`, defaulting to the compose service. If PostgreSQL isn't reachable, the tests that need it fail with a message naming `make up`. They don't skip, because a skipped database test hides a broken migration.
+A session-scoped pytest fixture connects to the server named by `PAPYR_TEST_DATABASE_URL` (defaulting to the compose service's maintenance database). It creates a new database named `papyr_test_<8 random hex characters>`, runs every migration, hands tests a connection, and drops that database at the end of the session.
+
+The fixture only ever drops the database it created, whatever the URL names, so pointing the URL at `papyr` can't destroy the real library. Each session gets its own database, so two sessions at once (for example `make test` in two terminals) don't collide.
+
+If PostgreSQL isn't reachable, the tests that need it fail with a message naming `make up`. They don't skip, because a skipped database test hides a broken migration.
 
 ### Mutation testing
 
-`scripts/mutate.py` holds a list of mutants. Each names a file, an exact piece of text, its replacement and the tests that should catch it. For each mutant, the script:
+`scripts/mutate.py` holds a list of mutants. Each names a file, an exact piece of text, its replacement and the tests that should catch it. The live working tree is never edited: `review_gate.py` is the hook Claude Code runs on every Bash call, and a mutant left in it would quietly weaken the gate.
 
-1. checks the text occurs exactly once (otherwise it reports the mutant as broken and fails);
-2. writes the mutated file;
-3. runs the named tests;
-4. restores the original file, always, even if the tests crash or the run is interrupted;
-5. records the mutant as killed (tests failed) or survived (tests passed).
+For each mutant, the script:
 
-It prints one line per mutant and exits non-zero if any mutant survived or was broken.
+1. copies the repository's files (tracked, plus untracked files git doesn't ignore) into a new temporary directory;
+2. runs the named tests there, unmutated, as a baseline. If they don't pass, the mutant is broken;
+3. checks the mutant's text occurs exactly once in the copied file. Zero or several occurrences make the mutant broken;
+4. writes the mutated file in the copy and runs the named tests there;
+5. counts the mutant as killed only if pytest exits 1 (tests failed), as survived if it exits 0, and as broken for any other exit code (for example 4 or 5: a wrong test path or no tests collected);
+6. deletes the temporary directory.
+
+Tests find the files they test relative to their own location, so they test the copy when run in it. The script prints one line per mutant and exits non-zero if any mutant survived or was broken.
 
 M0's mutants, all in `review_gate.py`:
 
@@ -109,6 +125,11 @@ M0's mutants, all in `review_gate.py`:
 | M4 | `PLAIN_CREATE`'s bare words also accept `&` | AC4 example "chained" (`gh pr create --title 'x' && git push`) |
 | M5 | `pushed_elsewhere` always returns False | AC4 example "remote ahead of HEAD" |
 | M6 | `record` accepts any agent type, not only `code-reviewer` | AC5 example "another agent's verdict" |
+| M7 | `SHELL_QUOTING` removes nothing, so quoted words hide a PR command | AC4 example "`gh pr 'create'`" |
+
+### Review gate tests
+
+The tests run the hook as Claude Code does: `python3 review_gate.py record` or `check`, with the event's JSON on stdin, in a temporary git repository with its own remote. Reviews are recorded only through `record` mode, from transcript files in Claude Code's JSONL format, never by writing `.git/claude-review/` directly. The tests run git and the hook with every `GIT_*` environment variable removed, so they can't touch the real repository's index even when run from inside a git hook.
 
 ### Reviewer and spec self-check
 
@@ -116,7 +137,7 @@ In `.claude/agents/code-reviewer.md`:
 
 - Pass 2 item 1 becomes "Papyr's invariants" and lists PROJECT.MD's six by name: grounded citations, untrusted model output, hard spending limits, no paid API in tests, papers stay on the machine, no secrets in code, logs or traces. The `EventLog`, Tier 0 and CSP lines are removed. It keeps "no credentials in migrations".
 - Pass 1 item 1 drops "timezone mistakes (UTC in the API; calendar days never converted)". In its place: "time read from the system clock instead of the injected clock" (CLAUDE.md, Tests).
-- The smell section's "auth, Tier 0 handling, the hosted gateway and its client" becomes "the LLM client and its budget guard, citation checking, and migrations".
+- The smell section's "auth, Tier 0 handling, the hosted gateway and its client" becomes "the LLM client and its budget guard, the reply parser, citation checking, the tracing export, and migrations".
 - "ruff, mypy, Prettier or ESLint" becomes "ruff or mypy", since Papyr has no JavaScript yet.
 
 In `.claude/skills/spec-self-check/SKILL.md`, the examples "a fixed number of days in place of calendar months" and "privacy tiers" become Papyr ones: "a citation that names the right paper but the wrong page" and "spending limits".
@@ -125,26 +146,33 @@ In `CLAUDE.md`, "Prompts" step 1, "the data's tier" becomes "what data leaves th
 
 ### CI
 
-One GitHub Actions workflow on every pull request and push to `main`. It runs `uv sync --locked` and `make check`, with a PostgreSQL-with-pgvector service container for the database tests. Every action is pinned to a commit SHA, with the version in a comment. The owner then makes its job a required check on `main`.
+One GitHub Actions workflow on every pull request and push to `main`. It runs `uv sync --locked` and `make check`, with a PostgreSQL-with-pgvector service container for the database tests. Since `make check` runs pre-commit, CI runs gitleaks too. Every action is pinned to a commit SHA, with the version in a comment. The owner then makes its job a required check on `main`.
 
 ## Acceptance criteria
 
 **AC1 — One command checks everything.** On a fresh clone with services up:
 - `make check` exits 0.
-- Adding `def f(x): return x` to `src/papyr/__init__.py` makes `make check` exit non-zero, because mypy strict rejects the missing annotations.
-- Adding `import os` unused makes it exit non-zero, from ruff.
+- Adding this correctly formatted function to `src/papyr/__init__.py` makes `make check` exit non-zero, and its output contains mypy's `[no-untyped-def]`:
+  ```python
+  def f(x):
+      return x
+  ```
+- Adding an unused `import os` makes it exit non-zero, and its output contains ruff's `F401`.
 
 **AC2 — Services start healthy, on localhost only.**
-- `make up` exits 0 only once PostgreSQL, GROBID and Langfuse all report healthy.
+- `make up` exits 0, and straight after it `docker compose ps --format json` shows `"Health": "healthy"` for PostgreSQL, GROBID, Langfuse's web app and every other service with a health check.
+- Straight after `make up`, GROBID's `/api/isalive` and Langfuse's `/api/public/health` answer with HTTP 200 on `127.0.0.1`.
 - `docker compose ps --format json` shows every published port on `127.0.0.1`, none on `0.0.0.0`.
-- Langfuse's web UI answers on `http://127.0.0.1:<its port>`.
+- Every `image:` in `compose.yaml` and in the CI workflow matches `<name>:<tag>@sha256:<64 hex characters>`.
 
-**AC3 — Migrations run on a real database.**
-- After the fixture runs, `SELECT extname FROM pg_extension WHERE extname = 'vector'` returns one row in `papyr_test`.
+**AC3 — Migrations run on a real database, and tests never touch the real one.**
+- In the fixture's database, `SELECT extname FROM pg_extension WHERE extname = 'vector'` returns one row.
 - Downgrading to the base revision removes the extension, so the query returns no rows. Upgrading again restores it.
+- With `PAPYR_TEST_DATABASE_URL` naming the `papyr` database, a test session leaves `papyr` in place with a table created in it beforehand still present.
+- After a test session, `SELECT datname FROM pg_database WHERE datname LIKE 'papyr_test_%'` returns no rows.
 - With PostgreSQL stopped, `make test` fails, and its output names `make up`. It doesn't pass by skipping.
 
-**AC4 — The review gate decides correctly.** Each example runs the hook's `check` mode the way Claude Code does (JSON on stdin) in a temporary git repository, and asserts the whole result: allowed (exit 0, no output) or denied (exit 0, a `deny` decision whose reason contains the quoted words).
+**AC4 — The review gate decides correctly.** Each example runs the hook's `check` mode as described in "Review gate tests", and asserts the whole result: allowed (exit 0, no output) or denied (exit 0, a `deny` decision whose reason contains the quoted words).
 
 | Command | Reviews recorded | Expected |
 |---|---|---|
@@ -152,12 +180,16 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 | `gh pr create --title 'x' --body-file b.md` | READY for HEAD | Allowed |
 | same | none | Denied: "hasn't passed" |
 | same | READY for an older commit only, in a transcript that also mentions HEAD's SHA elsewhere | Denied: "hasn't passed" |
-| same | READY and FIX FIRST for HEAD | Denied: "FIX FIRST" |
+| same | READY and FIX FIRST for HEAD, as two runs of one resumed transcript | Denied: "FIX FIRST" |
+| `gh pr new --title 'x'` | none | Denied: "hasn't passed" |
+| `gh pr 'create' --title 'x'` | none | Denied: "on its own" |
+| `gh -R o/r pr create --title 'x'` | READY for HEAD | Denied: "on its own" |
+| `gh api graphql -f query=x` | READY for HEAD | Denied: "on its own" |
+| `gh api repos/o/r/pulls -f title=x` | READY for HEAD | Denied: "on its own" |
 | `gh pr create --title 'x' && git push` (chained) | READY for HEAD | Denied: "on its own" |
 | `cd sub && gh pr create --title 'x'` | READY for HEAD | Denied: "on its own" |
 | `gh pr create --head other --title 'x'` | READY for HEAD | Denied: "on its own" |
 | `git commit -m "then gh pr create"` | READY for HEAD | Denied: "only mentions opening a PR" |
-| `gh api repos/o/r/pulls -f title=x` | READY for HEAD | Denied: "on its own" |
 | `gh pr create --title 'x'`, with the remote branch ahead of HEAD (remote ahead of HEAD) | READY for HEAD | Denied: "remote has commits" |
 | `gh pr create --title 'x'`, run outside a git repository | none | Denied: "failed while checking" |
 
@@ -165,19 +197,25 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 - After `record` runs for a `code-reviewer` transcript ending `VERDICT: READY <HEAD>`, `check` allows `gh pr create --title 'x'`.
 - After `record` runs for another agent's transcript with the same verdict (another agent's verdict), `check` denies it with "hasn't passed".
 
-**AC6 — Mutation testing catches what it should, and never leaves a mutant behind.**
-- `make mutate` reports M1–M6 as killed and exits 0.
-- With a mutant whose tests can't catch it (a mutation in a comment), `mutate.py` reports it as survived and exits non-zero.
-- With a mutant whose text occurs twice in the file, it reports the mutant as broken and exits non-zero, and doesn't edit the file.
-- After every run above, including one where the test command crashes, `git status --porcelain` is empty: each mutated file is byte-for-byte the original.
+**AC6 — Mutation testing catches what it should, and never touches the live tree.**
+- `make mutate` reports M1–M7 as killed and exits 0.
+- A mutant whose tests can't catch it (a mutation in a comment) is reported as survived, and the script exits non-zero.
+- A mutant whose text occurs twice, or not at all, is reported as broken, and the script exits non-zero.
+- A mutant naming a test path that doesn't exist is reported as broken, not killed.
+- A mutant whose named tests already fail unmutated is reported as broken, not killed.
+- During a run, and after a run that `mutate.py` is stopped in with SIGINT or SIGKILL, every file in the live working tree is byte-for-byte what it was before, and `git status --porcelain` is unchanged.
 
 **AC7 — The reviewer checks Papyr's invariants.**
 - `git grep -n -i -e 'EventLog' -e 'Tier 0' -e 'CSP' -e 'gateway' -e 'calendar' -e 'privacy tier' -e 'Prettier' -e "data's tier" -- .claude CLAUDE.md` prints nothing.
 - The reviewer's Pass 2 item 1 names all six PROJECT.MD invariants.
 
-**AC8 — CI runs the same checks.** A pull request runs the workflow, and it passes. Every `uses:` line ends in a 40-character commit SHA. An unannotated function pushed to a branch makes the workflow fail.
+**AC8 — CI runs the same checks.** A pull request runs the workflow, and it passes. Every `uses:` line ends in a 40-character commit SHA. Pushing the unannotated function from AC1 to a pull request's branch makes the workflow fail.
 
-**AC9 — No secrets or local files get committed.** `.gitignore` covers `.env`, `__pycache__/`, `.venv/`, `.mypy_cache/`, `.ruff_cache/`, `.pytest_cache/` and the PDF library folder. `.env.example` holds placeholders only. After `make up` and `make check`, `git status --porcelain` is empty.
+**AC9 — No secrets or local files get committed.**
+- `.gitignore` covers `.env`, `__pycache__/`, `.venv/`, `.mypy_cache/`, `.ruff_cache/`, `.pytest_cache/` and `*.pdf` anywhere: `git check-ignore -q some/folder/paper.pdf` exits 0.
+- `.env.example` holds placeholders only.
+- Staging a file that holds a fake GitHub token (`ghp_` followed by 36 letters and digits) makes the commit fail in pre-commit, and makes `make check` exit non-zero with gitleaks in the output.
+- After `make up` and `make check`, `git status --porcelain` is empty.
 
 **AC10 — The developer guide gets someone from clone to green.** Following `docs/developer-guide.md` on a fresh clone (install the prerequisites, create `.env`, `make up`, `make check`) ends with `make check` exiting 0. The guide has the recipes "Add a migration", "Add a mutant" and "Change a prompt", plus a "Known issues" section.
 
@@ -192,4 +230,14 @@ None. All eight questions of the first draft were answered by the owner on 2026-
 
 ## Added during implementation
 
-Nothing yet. Anything decided while building M0 goes here for the owner's review.
+### Added after the first spec review (for the owner to confirm)
+
+The code-reviewer agent's review of commit 979260e found gaps. I closed them with these choices, which the owner hasn't made yet:
+
+1. **Each test session gets its own database** (`papyr_test_<random>`), and the fixture drops only what it created. This replaces "drop and recreate `papyr_test`", which could have dropped whatever database the URL named.
+2. **Mutants run in a temporary copy of the repository,** never in the live tree, because the live `review_gate.py` guards every Bash call.
+3. **A mutant counts as killed only if pytest exits 1 after a passing baseline.** Any other result makes it broken.
+4. **pre-commit runs ruff, mypy and gitleaks but not pytest; `make check` runs pre-commit, then pytest.** That puts gitleaks in CI and keeps commits independent of the services.
+5. **Every `*.pdf` in the repository is ignored,** until M2 decides where the library lives.
+6. **The review gate tests strip `GIT_*` environment variables,** and record reviews only through the hook's `record` mode.
+7. **A seventh mutant (M7)** for the quote-stripping that stops `gh pr 'create'` hiding a PR command.
