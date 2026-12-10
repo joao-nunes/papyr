@@ -100,7 +100,7 @@ The reviewer checks every change against these.
 | `dev` | $20 | Papyr's own API calls during development: evaluation runs, grading and experiments |
 | `use` | $10 | Answering real questions |
 
-My work in Claude Code sessions is billed to the owner's Claude Code plan and isn't counted here.
+Work done in Claude Code sessions is billed to the owner's Claude Code plan and isn't counted here.
 
 The guards:
 
@@ -110,7 +110,7 @@ The guards:
 - Every call caps output length and runs at a low effort setting, raised only where the gold set shows it helps.
 - Prompts are cached where the cached part is long enough to qualify.
 
-Estimated from the 2026-12-10 prices, with about 6k tokens in and 1.5k out per answer: one answer costs about $0.0014 on Haiku 5.5 and $0.027 on Sonnet 5.5. A graded 50-question run with batch pricing costs about $0.07 on Haiku and $1.35 on Sonnet.
+Estimated from the 2026-12-10 prices, with about 6k tokens in and 1.5k out per answer: one answer costs about $0.0014 on Haiku 5.5 and $0.027 on Sonnet 5.5. A graded 50-question run with batch pricing costs about $0.07 on Haiku and $1.35 on Sonnet, assuming the grader is the same model and grading one answer costs about as much as producing it. The grader is chosen in the M1 spec (open question 7).
 
 ## Quality
 
@@ -127,7 +127,7 @@ The order puts measurement first, so every later step is judged by numbers. Each
 
 | # | Milestone | Done when |
 |---|---|---|
-| M0 | Foundations | The repo skeleton, uv, ruff, mypy strict, pytest, pre-commit and CI pass. `docker compose up` starts PostgreSQL with pgvector, GROBID and Langfuse. `docs/developer-guide.md` and `scripts/mutate.py` (`make mutate`) exist. The reviewer agent is adapted to this file's invariants. |
+| M0 | Foundations | The repo skeleton, uv, ruff, mypy strict, pytest, pre-commit and CI pass. `docker compose up` starts PostgreSQL with pgvector, GROBID and Langfuse. `docs/developer-guide.md` (with the "Change a prompt" recipes CLAUDE.md links to) and `scripts/mutate.py` (`make mutate`) exist. The reviewer agent is adapted to this file's invariants. |
 | M1 | Gold set and evaluation harness | The gold set is written and checked. The harness computes every metric above from a run's saved output. |
 | M2 | Ingestion | A folder of PDFs becomes papers, sections, passages, references and vectors in PostgreSQL. Parsers are compared on 5 of the owner's papers. |
 | M3 | Retrieval | Retrieval recall on `dev` meets its bar, with the embedding model chosen by measurement. |
@@ -145,6 +145,7 @@ These are decided in the spec that needs them, not here:
 4. How figures, tables and equations are handled in ingestion. Raised in the M2 spec.
 5. The bars for every metric. Set in the M1 spec.
 6. Which embedding models are candidates, within the 6 GB GPU. Listed in the M3 spec.
+7. Which model grades answers in evaluation runs (an LLM judge), and how its grades are checked against the owner's. Decided in the M1 spec.
 
 ## Decision log
 
