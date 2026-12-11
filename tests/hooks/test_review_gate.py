@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,19 @@ import pytest
 
 # Found relative to this file, so a mutant's copy of the repository tests its own hook.
 HOOK = Path(__file__).resolve().parents[2] / ".claude" / "hooks" / "review_gate.py"
-PYTHON = shutil.which("python3") or "python3"
+
+
+def system_python() -> str:
+    """The first python3 on PATH outside this environment: Claude Code runs the hook with the
+    system interpreter, which may be older than the project's (3.12 on CI's runner)."""
+    own = Path(sys.prefix) / "bin"
+    path = os.pathsep.join(
+        entry for entry in os.environ.get("PATH", "").split(os.pathsep) if Path(entry) != own
+    )
+    return shutil.which("python3", path=path) or "python3"
+
+
+PYTHON = system_python()
 GIT = shutil.which("git") or "git"
 CREATE = "gh pr create --title 'x'"
 

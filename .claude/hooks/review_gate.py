@@ -165,7 +165,7 @@ def listed_transcript(line: str) -> Path:
     """The transcript a line of reviews.jsonl names, or a path that doesn't exist."""
     try:
         return Path(json.loads(line)["transcript"])
-    except json.JSONDecodeError, KeyError, TypeError:
+    except (json.JSONDecodeError, KeyError, TypeError):
         return Path()
 
 

@@ -30,6 +30,10 @@ line-length = 100
 target-version = "py314"
 src = ["src", "tests", "scripts"]
 
+[tool.ruff.per-file-target-version]
+# Claude Code runs the hook with the system python3, which may be older than the project's 3.14.
+".claude/hooks/*.py" = "py312"
+
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF", "PT"]
 

@@ -182,7 +182,9 @@ def evaluate(repo: Path, mutant: Mutant, timeout: float) -> str:
         baseline = run_tests(copy, mutant.tests, timeout)
         if baseline != 0:
             return describe_broken("the baseline", baseline)
-        target = copy / mutant.file
+        target = (copy / mutant.file).resolve()
+        if not target.is_relative_to(copy.resolve()):
+            return f"broken ({mutant.file} is outside the repository)"
         text = target.read_text() if target.is_file() else ""
         count = text.count(mutant.find)
         if count != 1:
