@@ -136,18 +136,21 @@ def test_an_uncaught_mutant_survives(repo: Path) -> None:
             ),
             id="import error",
         ),
-        pytest.param(
-            mutant("B", "../outside.py", "X = 1", "X = 2", ["tests/test_calc.py"]),
-            id="file outside the repository",
-        ),
     ],
 )
 def test_a_mutant_that_proves_nothing_is_broken(repo: Path, mutation: dict[str, object]) -> None:
-    outside = repo.parent / "outside.py"
-    outside.write_text("X = 1\n")
     code, output = run(repo, [mutation])
     assert code != 0
     assert status(output, "B") == "broken"
+
+
+def test_a_mutant_outside_the_repository_is_broken_and_never_applied(repo: Path) -> None:
+    # An absolute path is how a mistaken mutant would reach the live tree.
+    outside = repo.parent / "outside.py"
+    outside.write_text("X = 1\n")
+    code, output = run(repo, [mutant("O", str(outside), "X = 1", "X = 2", ["tests/test_calc.py"])])
+    assert code != 0
+    assert status(output, "O") == "broken"
     assert outside.read_text() == "X = 1\n"
 
 
