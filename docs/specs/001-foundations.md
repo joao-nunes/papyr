@@ -250,45 +250,39 @@ None. All eight questions of the first draft were answered by the owner on 2026-
 
 ## Added during implementation
 
-### Added after the first spec review (for the owner to confirm)
+Proposed by Claude while closing review findings, and not yet confirmed by the owner. Once confirmed, each item moves to the decisions table with the owner's name and date.
 
-The code-reviewer agent's review of commit 979260e found gaps. I closed them with these choices, which the owner hasn't made yet:
+### Test database
 
-1. **Each test session gets its own database** (`papyr_test_<random>`), and the fixture drops only what it created. This replaces "drop and recreate `papyr_test`", which could have dropped whatever database the URL named.
-2. **Mutants run in a temporary copy of the repository,** never in the live tree, because the live `review_gate.py` guards every Bash call.
-3. **A mutant counts as killed only if pytest exits 1 after a passing baseline.** Any other result makes it broken.
-4. **pre-commit runs ruff, mypy and gitleaks but not pytest; `make check` runs pre-commit, then pytest.** That keeps commits independent of the services. gitleaks reaches CI through the commit scan in item 6 of the second list, not through pre-commit.
-5. **Every `*.pdf` in the repository is ignored,** until M2 decides where the library lives.
-6. **The review gate tests strip `GIT_*` environment variables,** and record reviews only through the hook's `record` mode.
-7. **A seventh mutant (M7)** for the quote-stripping that stops `gh pr 'create'` hiding a PR command.
+1. **Each test session gets its own database,** `papyr_test_<8 random hex characters>`, and the fixture drops only the database it created, whatever the URL names.
+2. **The fixture's guard is tested against a stand-in database** (`papyr_guard_<random>`), never against `papyr`, so a fixture bug can't drop the real library during the test that checks it.
+3. **AC3's nested test session prints `SELECT current_database()`,** and the outer test checks the name's pattern before checking the database is gone, so the example can't pass on an empty or wrong name.
+4. **The migration round-trip test uses a database of its own,** also named `papyr_test_*`.
+5. **`make clean-test-dbs`** drops leftover `papyr_test_*` and `papyr_guard_*` databases, for example after a killed session. It never uses `DROP DATABASE ... WITH (FORCE)`, so PostgreSQL refuses to drop a database that has a connection; the script skips those, says so, and exits 0. The guide lists killed sessions under Known issues.
+6. **Alembic reads `PAPYR_DATABASE_URL`;** `alembic.ini` holds no URL.
 
-### Added after the second spec review (for the owner to confirm)
+### Mutation testing
 
-The review of commit 2cfcd48 found more gaps. I closed them with these choices:
+1. **Mutants run in a temporary copy of the repository,** never in the live tree, because the live `review_gate.py` guards every Bash call.
+2. **A mutant counts as killed only if pytest exits 1 after a passing baseline.** Any other result makes it broken.
+3. **pytest in a mutant's copy imports the copy's `src`** (`pythonpath = ["src"]`), so mutants in `src/papyr` (such as milestone M4's budget guard) really run. The `src` example in AC6 uses a package named `papyr` and this repository's pytest configuration, so it fails if `pyproject.toml` lacks that setting.
+4. **`mutate.py` takes `--repo` and `--mutants`,** so its tests run it on a small repository they build.
+5. **`mutate.py` takes `--timeout SECONDS` (default 300),** which covers the baseline run too and stops pytest's whole process group. A run that times out makes the mutant broken, not killed, unlike many mutation tools, so a hang fails `make mutate` until a test catches it. AC6's timeout example uses a sleeping child process, so it also checks that the whole process group is stopped.
+6. **A seventh mutant (M7)** for the quote-stripping that stops a quoted subcommand hiding a PR command.
 
-1. **The fixture's guard is tested against a stand-in database,** never against `papyr`, so a fixture bug can't drop the real library during the test that checks it.
-2. **`make clean-test-dbs`** drops databases left by killed test sessions, and the guide lists the case under Known issues.
-3. **Every compose service has a health check,** and AC2 checks all of them, with no one-shot services unless one is named here.
-4. **pytest in a mutant's copy imports the copy's `src`** (`pythonpath = ["src"]`), so future mutants in `src/papyr` (such as M4's budget guard) really run.
-5. **`mutate.py` takes `--repo` and `--mutants`,** so its tests run it on a small repository they build, and each mutant's test run is limited to 5 minutes (see the third list for `--timeout`).
-6. **CI also runs gitleaks over every commit in the pull request,** because the pre-commit hook only sees staged changes.
-7. **Alembic reads `PAPYR_DATABASE_URL`;** `alembic.ini` holds no URL.
-8. **The migration round-trip test uses a database of its own,** and **the mypy hook runs in the project's locked environment.**
+### Checks and CI
 
-### Added after the third spec review (for the owner to confirm)
+1. **pre-commit runs ruff, mypy and gitleaks, but not pytest; `make check` runs pre-commit, then pytest.** Commits don't depend on the services being up.
+2. **The mypy hook runs in the project's locked environment** (`uv run mypy`).
+3. **CI runs gitleaks over every commit in the pull request,** because pre-commit's hook sees only staged changes and finds nothing in CI.
+4. **Every `*.pdf` in the repository is ignored,** until M2 decides where the library lives.
 
-The review of commit 499869e found four gaps in the text added after the second review. I closed them with these choices:
+### Services
 
-1. **gitleaks runs in CI only through its own scan of the pull request's commits.** pre-commit's staged-only hook finds nothing in CI, and the spec no longer claims otherwise.
-2. **The `src` example uses a package named `papyr` and this repository's pytest configuration,** so it fails if `pyproject.toml` lacks `pythonpath = ["src"]`.
-3. **`mutate.py` takes `--timeout SECONDS` (default 300),** which also covers the baseline run and stops pytest's whole process group. A run that times out makes the mutant broken, not killed, unlike many mutation tools, so a hang fails `make mutate` until a test catches it.
-4. **AC2 compares `docker compose ps -a` with `docker compose config --services`,** so a service that isn't running can't pass by not being listed.
-5. **Smaller choices:** `make clean-test-dbs` also drops `papyr_guard_*` databases (the fourth list makes it safe while tests run); the round-trip database is named `papyr_test_*`; a nested test session prints its database's name for AC3; the guide records that the hook runs on the system Python.
+1. **Every compose service has a health check,** with no one-shot services unless one is named here.
+2. **AC2 compares `docker compose ps -a` with `docker compose config --services`,** so a service that isn't running can't pass by not being listed.
 
-### Added after the fourth spec review (for the owner to confirm)
+### Review gate
 
-The review of commit 916c69e found three gaps. I closed them with these choices:
-
-1. **`make clean-test-dbs` is safe while tests run.** It never uses `DROP DATABASE ... WITH (FORCE)`, so PostgreSQL refuses to drop a database that has a connection. The script skips those databases, says so, and exits 0. AC3 runs it from inside a test session and checks that the session's own database survives. This replaces the third review's "isn't run while tests run".
-2. **The timeout example tests the process-group kill.** The mutation starts a sleeping child process, the limit is 5 seconds, the run must finish in under 15, and the child must be dead afterwards.
-3. **The "database no longer exists" example can't pass with an empty or wrong name.** The nested session prints `SELECT current_database()`, and the outer test checks the name's pattern before checking it is gone.
+1. **The review gate tests strip `GIT_*` environment variables,** and record reviews only through the hook's `record` mode.
+2. **The guide records that the hook runs on the system Python.**
