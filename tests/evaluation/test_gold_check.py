@@ -118,6 +118,34 @@ def test_a_broken_gold_set_fails_naming_the_line(
     assert errors(out) == [f"error: {expected}"]
 
 
+@pytest.mark.parametrize(
+    ("papers", "questions", "expected"),
+    [
+        pytest.param(
+            PAPERS, [question("q001", quote="x")], "questions.jsonl:1", id="on a question line"
+        ),
+        pytest.param(
+            [paper("p01") | {"quote": "x"}, paper("p02")],
+            VALID,
+            "papers.jsonl:1",
+            id="on a paper line",
+        ),
+    ],
+)
+def test_a_quote_anywhere_in_a_committed_file_fails(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    papers: list[dict[str, object]],
+    questions: list[dict[str, object]],
+    expected: str,
+) -> None:
+    # Invariant 5: paper text never reaches a committed file.
+    gold = write_gold(tmp_path, papers, questions)
+    code, out = run_cli(capsys, ["gold-check", "--gold", str(gold)])
+    assert code == 1
+    assert f"error: {expected}: has a 'quote' field; quotes stay in evidence.local.jsonl" in out
+
+
 def test_the_committed_gold_set_is_valid(capsys: pytest.CaptureFixture[str]) -> None:
     # The part CI can check: no PDFs or quotes there (spec 002, Validator).
     code, out = run_cli(capsys, ["gold-check", "--gold", str(ROOT / "evals/gold"), "--committed"])

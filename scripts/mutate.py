@@ -176,6 +176,13 @@ MUTANTS = [
         "joined = text",
         (f"{GOLD_TESTS}::test_a_quote_split_across_lines_is_found_on_its_page",),
     ),
+    Mutant(
+        "M19",  # a quote at the top of a committed line is accepted; only evidence is searched
+        "src/papyr/evaluation/gold.py",
+        'if "quote" in record or any("quote" in item',
+        'if any("quote" in item',
+        (f"{GOLD_TESTS}::test_a_quote_anywhere_in_a_committed_file_fails",),
+    ),
 ]
 
 

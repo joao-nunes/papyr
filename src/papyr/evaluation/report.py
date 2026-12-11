@@ -3,11 +3,10 @@
 import json
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from papyr.evaluation.gold import ANSWERABLE, TYPES, GoldSet, Question, Quote
+from papyr.evaluation.gold import ANSWERABLE, QUOTES_FILE, TYPES, GoldSet, Question, Quote
 from papyr.evaluation.records import Problems, read_jsonl, text
 from papyr.evaluation.runs import Answer, Grade, Run
 from papyr.evaluation.text import longest_common_run, words
@@ -20,14 +19,6 @@ OVERALL_TYPES = ("single", "multi", "unanswerable")  # multihop has no bars in v
 HELDOUT_LOG = "heldout_log.jsonl"
 
 Metric = dict[str, object] | str
-
-
-@dataclass(frozen=True)
-class Row:
-    questions: tuple[Question, ...]
-
-    def of(self, types: Sequence[str]) -> list[Question]:
-        return [question for question in self.questions if question.type in types]
 
 
 def ratio(numerator: float, denominator: int) -> Metric:
@@ -47,6 +38,19 @@ def check_heldout_log(run: Run, gold_dir: Path, problems: Problems) -> None:
                 f"configuration {run.manifest.fingerprint} already had its held-out report "
                 f"(run {text(entry, 'run')}, {text(entry, 'date')})",
             )
+
+
+def incomplete(report: dict[str, object]) -> str | None:
+    """What a report lacks to count as the configuration's held-out measurement, if anything."""
+    rows = report["rows"]
+    if not isinstance(rows, dict):
+        raise TypeError("report rows must be a dict")
+    shown = [value for row in rows.values() for value in row.values()]
+    if "not computed" in shown:
+        return f"recall is not computed (the local {QUOTES_FILE} is needed)"
+    if "not graded" in shown:
+        return "the answers are not graded yet"
+    return None
 
 
 def record_heldout(run: Run, gold_dir: Path, today: date) -> None:

@@ -300,10 +300,13 @@ def heldout_run(tmp_path: Path, run_id: str, model: str, api_mode: str = "batch"
     )
 
 
+SPLIT_QUOTES = {"q001-e1": "busbar cracks", "q002-e1": "busbar cracks", "q003-e1": "busbar cracks"}
+
+
 def test_each_configuration_sees_the_heldout_split_once(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    write_gold(tmp_path, [P1], SPLIT_GOLD)
+    write_gold(tmp_path, [P1], SPLIT_GOLD, SPLIT_QUOTES)
     log = tmp_path / "gold" / "heldout_log.jsonl"
 
     first = heldout_run(tmp_path, "r1", "claude-haiku-5-5", api_mode="standard")
@@ -329,6 +332,37 @@ def test_each_configuration_sees_the_heldout_split_once(
     changed = heldout_run(tmp_path, "r3", "claude-sonnet-5-5")
     assert report(tmp_path, capsys, changed)[0] == 0
     assert [json.loads(line)["run"] for line in log.read_text().splitlines()] == ["r1", "r3"]
+
+
+@pytest.mark.parametrize(
+    ("quotes", "answer", "expected"),
+    [
+        pytest.param(
+            None,
+            None,
+            "recall is not computed (the local evidence.local.jsonl is needed)",
+            id="no local quotes",
+        ),
+        pytest.param(SPLIT_QUOTES, "An answer.", "the answers are not graded yet", id="ungraded"),
+    ],
+)
+def test_an_incomplete_heldout_report_is_refused_and_not_logged(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    quotes: dict[str, str] | None,
+    answer: str | None,
+    expected: str,
+) -> None:
+    write_gold(tmp_path, [P1], SPLIT_GOLD, quotes)
+    answers = [answer_line(qid, answer=answer) for qid in ("q002", "q003")]
+    run = write_run(tmp_path, answers, split="heldout")
+    code, out, data = report(tmp_path, capsys, run)
+    assert (code, errors(out), data) == (
+        1,
+        [f"refused: a held-out report must be complete, but {expected}"],
+        {},
+    )
+    assert not (tmp_path / "gold" / "heldout_log.jsonl").exists()
 
 
 def test_a_manifest_whose_fingerprint_doesnt_match_its_configuration_is_refused(

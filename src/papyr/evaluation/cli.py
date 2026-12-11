@@ -67,6 +67,9 @@ def eval_report(
     if problems.items:
         return _refuse(problems.items)
     result = report.build(run, gold_set, quotes, chosen, grades)
+    if run.manifest.split == "heldout" and (missing := report.incomplete(result)):
+        # A held-out report is final (spec 002, Harness), so an incomplete one would waste it.
+        return _refuse([f"a held-out report must be complete, but {missing}"])
     (run_dir / "report.json").write_text(json.dumps(result, indent=2) + "\n")
     report.record_heldout(run, gold_dir, now().date())
     for line in report.lines(result):

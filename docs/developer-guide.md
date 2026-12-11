@@ -60,7 +60,7 @@ Spec 002 holds the formats; this is what to know day to day.
 
 - **What's committed and what isn't.** `evals/gold/papers.jsonl` and `questions.jsonl` are committed. The verbatim quotes in `evals/gold/evidence.local.jsonl` and everything under `runs/` hold paper text, so git ignores them (`*.local.*`, `runs/`). Never force-add them.
 - **The PDFs** live outside the repository, in the folder `PAPYR_LIBRARY_DIR` names in `.env`. `make gold-check` finds each paper by its file's SHA-256, so file names don't matter.
-- **A run** is a folder `runs/<run-id>/` with `manifest.json`, `answers.jsonl` and, once graded, `grades/<grader>.jsonl`. Build its fingerprint with `papyr.evaluation.runs.fingerprint(config)`: the harness refuses a manifest whose fingerprint doesn't match its configuration.
+- **A run** is a folder `runs/<run-id>/` with `manifest.json`, `answers.jsonl` and, once graded, `grades/<grader>.jsonl`. The manifest's fields are listed in spec 002 ("Added during implementation", item 12). Build its fingerprint with `papyr.evaluation.runs.fingerprint(config)`: the harness refuses a manifest whose fingerprint doesn't match its configuration. Grade a held-out run, with the local quotes present, before reporting it: an incomplete held-out report is refused.
 - **The held-out split once.** `evals/gold/heldout_log.jsonl` is committed and records each configuration that had its held-out report. Commit it with the change it measured.
 - **Claude Code and paper text.** Sessions may read the PDFs, the local quotes and `runs/` during M1–M4 (PROJECT.MD, Invariant 5). Nothing else of the papers leaves the machine.
 
@@ -114,4 +114,4 @@ The procedure is CLAUDE.md's "Prompts" section; this is the checklist. `tests/ev
 - **A killed `make mutate` can leave its temporary copy behind** in the system's temporary directory (`papyr-mutant-*`). It never touches the working tree. Delete the directory.
 - **The review gate runs on the system Python.** Claude Code runs `.claude/hooks/review_gate.py` with the system `python3`, not uv's environment, so it stays standard-library only and must stay valid on Python 3.12: ruff checks its syntax against 3.12, and the gate tests run it with the system `python3` (3.12 on CI's runner). Standard-library APIs newer than 3.12 are caught only if a gate test runs that line on CI.
 - **`.env` values can't contain `$` or quotes**, because make reads the file. Each password is pasted literally into every variable that uses it, and make keeps trailing spaces, so a stray space causes an authentication failure.
-- **`make mutate` needs the services up**, because M8 to M11 run database tests. M12 to M18 don't.
+- **`make mutate` needs the services up**, because M8 to M11 run database tests. M12 to M19 don't.

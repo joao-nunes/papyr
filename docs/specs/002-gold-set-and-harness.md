@@ -208,6 +208,7 @@ These checks guard Invariant 5 or CLAUDE.md's held-out rule, so each gets a muta
 | M16 | The prompt-hash comparison always passes | AC6 |
 | M17 | A listed prompt file that is missing is skipped | AC6 |
 | M18 | The line-end hyphen join is removed from normalisation | AC2 |
+| M19 | Only evidence items are searched for a `quote` field, not the line itself (added during implementation) | `test_a_quote_anywhere_in_a_committed_file_fails` |
 
 ### Code
 
@@ -298,3 +299,12 @@ Choices made while building M1, for the owner's review:
 9. **Rows hold only the metrics that apply** (no recall for unanswerable questions), and a metric with no questions behind it shows "none".
 10. **The committed gold set starts empty:** `evals/gold/papers.jsonl` and `questions.jsonl` exist with no lines until drafting.
 11. **Four tests beyond the acceptance criteria,** added because one-off fault injection found faults that no test caught: a 3-word quote needs all 3 words (recall rounding down); a quote cut mid-word fails (matching inside words); a `dev` run isn't written to the held-out log; a grade for an abstained question is refused.
+12. **The manifest's field names,** which M3 and M4 must write exactly (any other key is refused):
+
+    ```json
+    {"run_id": "r1", "split": "dev", "created": "2026-12-11T09:00:00+00:00",
+     "commit": "<40 hex>", "api_mode": "batch", "config": {"model": "claude-haiku-5-5"},
+     "fingerprint": "<16 hex, from papyr.evaluation.runs.fingerprint(config)>"}
+    ```
+13. **A held-out report must be complete.** The harness refuses a held-out report whose recall is "not computed" (no local quotes) or whose answers are "not graded", and doesn't log it. Otherwise reporting before grading would use up the configuration's one held-out report, and the graded numbers could never be produced. Found by the review of 47e8e28; the alternative was to log only complete reports while still printing incomplete ones.
+14. **Mutant M19:** the "no quote in committed files" check searches the line itself as well as its evidence items. A fault that searched only the evidence survived the AC1 tests, so a test and a kept mutant cover the top-level case on question and paper lines.
