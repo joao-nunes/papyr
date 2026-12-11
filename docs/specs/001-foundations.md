@@ -258,31 +258,36 @@ Proposed by Claude while closing review findings, and not yet confirmed by the o
 2. **The fixture's guard is tested against a stand-in database** (`papyr_guard_<random>`), never against `papyr`, so a fixture bug can't drop the real library during the test that checks it.
 3. **AC3's nested test session prints `SELECT current_database()`,** and the outer test checks the name's pattern before checking the database is gone, so the example can't pass on an empty or wrong name.
 4. **The migration round-trip test uses a database of its own,** also named `papyr_test_*`.
-5. **`make clean-test-dbs`** drops leftover `papyr_test_*` and `papyr_guard_*` databases, for example after a killed session. It never uses `DROP DATABASE ... WITH (FORCE)`, so PostgreSQL refuses to drop a database that has a connection; the script skips those, says so, and exits 0. The guide lists killed sessions under Known issues.
-6. **Alembic reads `PAPYR_DATABASE_URL`;** `alembic.ini` holds no URL.
+5. **`make clean-test-dbs` drops leftover `papyr_test_*` and `papyr_guard_*` databases, and is safe while tests run.** It never uses `DROP DATABASE ... WITH (FORCE)`, so PostgreSQL refuses to drop a database that has a connection; the script skips those, says so, and exits 0. The guide lists killed sessions under Known issues.
+6. **A session caught between creating its database and connecting to it can lose it to `make clean-test-dbs`.** That race is accepted: the session fails with PostgreSQL's "does not exist" error, and the guide lists it under Known issues.
+7. **The test fixture defaults to the compose service's maintenance database** when `PAPYR_TEST_DATABASE_URL` is unset.
+8. **Alembic reads `PAPYR_DATABASE_URL`;** `alembic.ini` holds no URL.
 
 ### Mutation testing
 
 1. **Mutants run in a temporary copy of the repository,** never in the live tree, because the live `review_gate.py` guards every Bash call.
-2. **A mutant counts as killed only if pytest exits 1 after a passing baseline.** Any other result makes it broken.
+2. **A mutant counts as killed only if pytest exits 1 after a passing baseline,** as survived if it exits 0, and as broken otherwise.
 3. **pytest in a mutant's copy imports the copy's `src`** (`pythonpath = ["src"]`), so mutants in `src/papyr` (such as milestone M4's budget guard) really run. The `src` example in AC6 uses a package named `papyr` and this repository's pytest configuration, so it fails if `pyproject.toml` lacks that setting.
 4. **`mutate.py` takes `--repo` and `--mutants`,** so its tests run it on a small repository they build.
 5. **`mutate.py` takes `--timeout SECONDS` (default 300),** which covers the baseline run too and stops pytest's whole process group. A run that times out makes the mutant broken, not killed, unlike many mutation tools, so a hang fails `make mutate` until a test catches it. AC6's timeout example uses a sleeping child process, so it also checks that the whole process group is stopped.
-6. **A seventh mutant (M7)** for the quote-stripping that stops a quoted subcommand hiding a PR command.
+6. **A `mutate.py` run killed with SIGKILL may leave its temporary copy behind** in the system's temporary directory. It never touches the live tree.
+7. **A seventh mutant (M7)** for the quote-stripping that stops a quoted subcommand hiding a PR command.
 
 ### Checks and CI
 
 1. **pre-commit runs ruff, mypy and gitleaks, but not pytest; `make check` runs pre-commit, then pytest.** Commits don't depend on the services being up.
 2. **The mypy hook runs in the project's locked environment** (`uv run mypy`).
-3. **CI runs gitleaks over every commit in the pull request,** because pre-commit's hook sees only staged changes and finds nothing in CI.
-4. **Every `*.pdf` in the repository is ignored,** until M2 decides where the library lives.
+3. **ruff and mypy also cover `scripts` and `.claude/hooks`,** and `review_gate.py` stays standard-library only, because Claude Code runs it with the system `python3`.
+4. **CI runs gitleaks over every commit in the pull request,** because pre-commit's hook sees only staged changes and finds nothing in CI.
+5. **Every `*.pdf` in the repository is ignored,** until M2 decides where the library lives.
 
 ### Services
 
 1. **Every compose service has a health check,** with no one-shot services unless one is named here.
 2. **AC2 compares `docker compose ps -a` with `docker compose config --services`,** so a service that isn't running can't pass by not being listed.
 
-### Review gate
+### Review gate and reviewer
 
 1. **The review gate tests strip `GIT_*` environment variables,** and record reviews only through the hook's `record` mode.
 2. **The guide records that the hook runs on the system Python.**
+3. **The reviewer's list of risky areas also names the reply parser and the tracing export,** besides the LLM client and its budget guard, citation checking, and migrations.
