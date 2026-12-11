@@ -52,9 +52,9 @@ Passages don't exist until M2, and their size isn't chosen until M3, so the gold
 - **A page** is the PDF's physical page, counted from 1, not the number printed on it.
 - **A quote** is a verbatim span from that page, normally one to three sentences. It lives only in the local file.
 
-Text is compared after **normalisation**, applied the same way to both sides: Unicode NFKC; lower case; every punctuation character (Unicode category P, which includes hyphens and dashes) and soft hyphen removed; every run of whitespace collapsed to one space. Words are the normalised text split on spaces.
+Text is compared after **normalisation**, applied the same way to quotes, PDF page text and run passages: first, a hyphen, dash or soft hyphen followed by a line break is deleted together with the break (and any whitespace around it), joining the two halves; then Unicode NFKC; lower case; every punctuation character (Unicode category P, which includes hyphens and dashes) and soft hyphen removed; every run of whitespace collapsed to one space. Words are the normalised text split on spaces.
 
-Removing hyphens on both sides is what makes line-end hyphens harmless: a compound split across lines ("micro-" / "cracks") and a word the typesetter split ("Electro-" / "luminescence") both normalise to the same text as the quote ("microcracks", "electroluminescence"), whichever way the quote was written.
+The first step is what makes line-end hyphens harmless: PyMuPDF extracts "Electro-⏎luminescence" and "micro-⏎cracks", which the join turns into "electroluminescence" and "microcracks". Removing punctuation afterwards makes a quote written "micro-cracks" or "microcracks" normalise to the same text. Without the join, the break would become a space and split each word in two.
 
 ### Files
 
@@ -97,13 +97,13 @@ It always checks the committed files, and CI runs that part through a test:
 - every evidence `paper` is in `papers.jsonl`; evidence matches each type's rule above;
 - no committed file has a `quote` field.
 
-When `evidence.local.jsonl` and the PDFs are present (located through `PAPYR_LIBRARY_DIR`, matched by SHA-256), it also checks:
+When `evidence.local.jsonl` is present, it also checks the quotes against the PDFs (located through `PAPYR_LIBRARY_DIR`, matched by SHA-256). It fails, naming each paper, if `PAPYR_LIBRARY_DIR` is unset or any paper in `papers.jsonl` has no PDF with its SHA-256, so the quote checks can never be skipped silently. It checks:
 
 - every evidence ID has exactly one quote, and every quote one evidence ID;
 - every quote is found, after normalisation, in the text PyMuPDF extracts from the page it names;
 - no committed `question` or `answer` shares a run of 12 or more words with any quote, so they stay paraphrases.
 
-It prints the mix by split and type, and the number of questions still `draft`. It exits non-zero on any failure.
+It prints the mix by split and type, the number of questions still `draft`, and "quotes checked: N/M" (or "quotes checked: not run" without the local file). It exits non-zero on any failure.
 
 ### Drafting process
 
@@ -170,7 +170,8 @@ It uses the grades of `GRADER`; with one grades file, that one; with several and
 It refuses:
 
 - a run whose question IDs aren't exactly the questions of its manifest's split: none missing, none extra, none from the other split, so held-out questions can't be tuned on under a `dev` label and a held-out report can't come from a subset;
-- a held-out run whose configuration fingerprint is already in `evals/gold/heldout_log.jsonl`.
+- a held-out run whose configuration fingerprint is already in `evals/gold/heldout_log.jsonl`;
+- a grades file whose IDs aren't exactly the run's answered, non-abstained questions, or whose citation indexes don't match that answer's citations: a judge batch with failed or expired items must be completed, not reported.
 
 After a held-out report it appends the fingerprint, the run ID and the date there, so each measured change sees the held-out split once (CLAUDE.md, "measure the held-out split once"). The guard sits in the harness because the harness is the one place every run passes through; M4's run command checks the same log before sending a held-out batch, so a refused run is never paid for.
 
@@ -206,6 +207,7 @@ These checks guard Invariant 5 or CLAUDE.md's held-out rule, so each gets a muta
 | M15 | The exact-split check accepts a subset of the split | AC5 |
 | M16 | The prompt-hash comparison always passes | AC6 |
 | M17 | A listed prompt file that is missing is skipped | AC6 |
+| M18 | The line-end hyphen join is removed from normalisation | AC2 |
 
 ### Code
 
@@ -220,6 +222,7 @@ These checks guard Invariant 5 or CLAUDE.md's held-out rule, so each gets a muta
 - the same quote written "electroluminescence imaging reveals microcracks" passes;
 - the same quote on page 1 fails, naming the evidence ID and page;
 - an evidence ID with no quote, and a quote with no evidence ID, each fail;
+- with the quotes present and `PAPYR_LIBRARY_DIR` pointing at a folder without the PDF, it fails naming the paper, and doesn't print "quotes checked" as complete;
 - with the whole sentence as a quote, an answer containing its first 12 words fails; an answer sharing only its first 11 passes; a question containing its first 12 words fails.
 
 **AC3 — Retrieval recall.** For a question with two evidence items, where the top 5 passages contain the first quote in full, and the second quote's best passage matches 7 of its 10 words only at rank 12: recall@5 = 0.5, recall@10 = 0.5, recall@20 = 0.5 (7 < 8, the rounded-up 80%). Matching 8 of 10 at rank 12 makes recall@20 = 1.0 and recall@10 = 0.5; the same match at rank 10 makes recall@10 = 1.0. A passage from a different paper with the quote in full doesn't count, and neither do two passages holding half the quote each. Pooled over two questions with 2 and 1 evidence items, where only the single item is covered: recall = 1/3, not the per-question mean 0.5.
@@ -229,11 +232,11 @@ These checks guard Invariant 5 or CLAUDE.md's held-out rule, so each gets a muta
 - *Latency:* a standard-mode run with latencies 1 to 20 seconds: p95 = 19 s. The same latencies in a batch-mode run: latency "not measured".
 - *Cost:* a batch-mode run with `cost_usd` 0.01, 0.02, 0.03 and `billed_usd` 0.005, 0.01, 0.015: cost per answer $0.02, total billed $0.03.
 
-**AC5 — The harness guards its inputs.** It refuses each of: a run with a question ID not in the gold set; a `dev` run containing a held-out question; a held-out run missing one held-out question; a second held-out report with the same configuration fingerprint (also in batch mode, if the first was standard). It accepts a held-out report with a new fingerprint and appends it to the log. With grades from `owner` and from a model ID, it refuses without `GRADER` and uses the named one with it. Without `evidence.local.jsonl`, it reports recall as "not computed" and still reports every other metric.
+**AC5 — The harness guards its inputs.** It refuses each of: a run with a question ID not in the gold set; a `dev` run containing a held-out question; a held-out run missing one held-out question; a second held-out report with the same configuration fingerprint (also in batch mode, if the first was standard). It accepts a held-out report with a new fingerprint and appends it to the log. With grades from `owner` and from a model ID, it refuses without `GRADER` and uses the named one with it. It refuses a grades file missing one answered question, and one whose citation indexes don't match the answer's. Without `evidence.local.jsonl`, it reports recall as "not computed" and still reports every other metric.
 
 **AC6 — Measured prompts.** On a fixture tree with one `measured_prompt.json` whose hash matches its prompt file, the check passes. After one character of the prompt changes, it fails and names the file. After the prompt file is deleted, it fails and names the file.
 
-**AC7 — The gold set is written and checked.** `make gold-check`, run on the owner's machine with the PDFs and the local quotes, exits 0 and prints 50 questions, all `checked`: 20 single, 15 multi, 7 multihop and 8 unanswerable, with 30 `dev` and 20 `heldout`, and every type present in both splits.
+**AC7 — The gold set is written and checked.** `make gold-check`, run on the owner's machine with the PDFs and the local quotes, exits 0 and prints "quotes checked: N/N" for all N evidence items, and 50 questions, all `checked`: 20 single, 15 multi, 7 multihop and 8 unanswerable, with 30 `dev` and 20 `heldout`, and every type present in both splits.
 
 ### What isn't tested, and why
 
