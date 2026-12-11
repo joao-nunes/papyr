@@ -1,6 +1,6 @@
 # 002 — Gold set and evaluation harness (M1)
 
-Status: draft, awaiting the owner's approval. No code is written until it's approved.
+Status: approved by the owner on 2026-12-11, with every open question answered as recommended.
 
 Milestone: M1 in [PROJECT.MD](../../PROJECT.MD#milestones): "The gold set is written and checked. The harness computes every metric above from a run's saved output."
 
@@ -208,6 +208,7 @@ These checks guard Invariant 5 or CLAUDE.md's held-out rule, so each gets a muta
 | M16 | The prompt-hash comparison always passes | AC6 |
 | M17 | A listed prompt file that is missing is skipped | AC6 |
 | M18 | The line-end hyphen join is removed from normalisation | AC2 |
+| M19 | Only evidence items are searched for a `quote` field, not the line itself (added during implementation) | `test_a_quote_anywhere_in_a_committed_file_fails` |
 
 ### Code
 
@@ -245,7 +246,7 @@ These checks guard Invariant 5 or CLAUDE.md's held-out rule, so each gets a muta
 
 ## Open questions
 
-The design and the acceptance criteria follow each recommendation below. A different answer changes them before any code is written.
+**Resolved:** the owner answered all nine as recommended on 2026-12-11, so the design and the acceptance criteria stand as written. The questions are kept below as the record of what was decided and why.
 
 1. **The bars,** per split, with the counts they mean (dev has 12 single, 9 multi, 5 unanswerable questions; held-out 8, 6 and 3). Proposed, to be revised once in M3/M4 if the first measurements show them clearly wrong, and only with the owner's approval:
 
@@ -282,3 +283,28 @@ The design and the acceptance criteria follow each recommendation below. A diffe
    - the `measured_prompt.json` format, and the check covering prompt files only, since Papyr has no anchors or starter tags.
 
    Recommended: as written.
+
+## Added during implementation
+
+Choices made while building M1, for the owner's review:
+
+1. **The line-end join keeps whitespace before the dash.** The spec says the join deletes the dash, the break "and any whitespace around it", meaning around the break. So "output –⏎which" (a spaced dash used as punctuation) still normalises to "output which", which settles the marginal review finding about spaced dashes without changing the rule.
+2. **The fingerprint** is the first 16 hex digits of the SHA-256 of the configuration as canonical JSON (sorted keys, no spaces), from `papyr.evaluation.runs.fingerprint`. The harness recomputes it and refuses a manifest whose fingerprint doesn't match its configuration, so the held-out log can't be bypassed by editing the fingerprint.
+3. **Runs without grades:** correctness and citation precision show "not graded", and the other metrics are still reported. A retrieval-only run (no answer and no abstention anywhere) shows recall only. This was a "consider" from the review.
+4. **More refusals:** a question twice in `answers.jsonl` (a review "consider"); a grade for a question with no answer, such as an abstained one; a gold set with problems (run `make gold-check` first).
+5. **Recall shows "not computed"** also when any evidence item has no quote, not only when the local file is missing.
+6. **`gold-check --committed`** checks only the committed files. The test that runs on the real gold set uses it, so CI and a machine with the PDFs run the same test. `make eval-report` takes `GRADER=`, passed on as `--grader`.
+7. **The held-out log** records the fingerprint, the run ID and the report's date (UTC, from the injected clock).
+8. **PyMuPDF stays in one adapter module** (`papyr.evaluation.pdf`). Some of its functions are untyped, so a mypy override allows untyped calls in that module and in the test helper that writes PDFs, and nowhere else.
+9. **Rows hold only the metrics that apply** (no recall for unanswerable questions), and a metric with no questions behind it shows "none".
+10. **The committed gold set starts empty:** `evals/gold/papers.jsonl` and `questions.jsonl` exist with no lines until drafting.
+11. **Four tests beyond the acceptance criteria,** added because one-off fault injection found faults that no test caught: a 3-word quote needs all 3 words (recall rounding down); a quote cut mid-word fails (matching inside words); a `dev` run isn't written to the held-out log; a grade for an abstained question is refused.
+12. **The manifest's field names,** which M3 and M4 must write exactly (any other key is refused):
+
+    ```json
+    {"run_id": "r1", "split": "dev", "created": "2026-12-11T09:00:00+00:00",
+     "commit": "<40 hex>", "api_mode": "batch", "config": {"model": "claude-haiku-5-5"},
+     "fingerprint": "<16 hex, from papyr.evaluation.runs.fingerprint(config)>"}
+    ```
+13. **A held-out report must be complete.** The harness refuses a held-out report whose recall is "not computed" (no local quotes) or whose answers are "not graded", and doesn't log it. Otherwise reporting before grading would use up the configuration's one held-out report, and the graded numbers could never be produced. Found by the review of 47e8e28; the alternative was to log only complete reports while still printing incomplete ones.
+14. **Mutant M19:** the "no quote in committed files" check searches the line itself as well as its evidence items. A fault that searched only the evidence survived the AC1 tests, so a test and a kept mutant cover the top-level case on question and paper lines.

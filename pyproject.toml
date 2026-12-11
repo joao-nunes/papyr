@@ -7,6 +7,7 @@ requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.16",
     "psycopg[binary]>=3.2",
+    "pymupdf>=1.26",
     "sqlalchemy>=2.0",
 ]
 
@@ -48,6 +49,12 @@ python_version = "3.14"
 files = ["src", "tests", "scripts", ".claude/hooks"]
 mypy_path = ["src", "tests"]
 explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+# Some PyMuPDF functions are untyped. Only the PDF adapter and the test helper that writes PDFs
+# call them; everything else goes through papyr.evaluation.pdf's typed functions.
+module = ["papyr.evaluation.pdf", "goldtools"]
+disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]

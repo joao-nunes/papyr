@@ -10,3 +10,6 @@ __pycache__/
 
 # Papers stay on the machine (PROJECT.MD, Invariant 5). M2 decides where the library lives.
 *.pdf
+# Evidence quotes and saved runs hold paper text (spec 002).
+*.local.*
+runs/

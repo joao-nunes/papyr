@@ -31,6 +31,9 @@ ROOT = Path(__file__).resolve().parents[1]
 GATE = ".claude/hooks/review_gate.py"
 GATE_TESTS = "tests/hooks/test_review_gate.py"
 DB_TESTS = "tests/test_migrations.py"
+GOLD_TESTS = "tests/evaluation/test_gold_check.py"
+REPORT_TESTS = "tests/evaluation/test_report.py"
+MEASURED_TESTS = "tests/evaluation/test_measured_prompts.py"
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,64 @@ MUTANTS = [
         '    admin.execute("SELECT pg_advisory_lock(hashtext(%s))", (name,))',
         "    pass",
         (f"{DB_TESTS}::test_fixture_holds_its_database_lock",),
+    ),
+    # Spec 002: the checks that keep paper text out of the repository (Invariant 5) and the
+    # held-out split measured once (CLAUDE.md, Prompts).
+    Mutant(
+        "M12",  # a quote in a committed gold-set file is accepted
+        "src/papyr/evaluation/gold.py",
+        'if "quote" in record or any("quote" in item for item in objects(record.get("evidence"))):',
+        "if False:",
+        (f"{GOLD_TESTS}::test_a_broken_gold_set_fails_naming_the_line",),
+    ),
+    Mutant(
+        "M13",  # a question or answer may copy 12 words of a quote
+        "src/papyr/evaluation/gold.py",
+        "OVERLAP_LIMIT = 12",
+        "OVERLAP_LIMIT = 13",
+        (f"{GOLD_TESTS}::test_questions_and_answers_must_not_copy_a_quote",),
+    ),
+    Mutant(
+        "M14",  # the held-out log is never read
+        "src/papyr/evaluation/report.py",
+        'if entry.get("fingerprint") == run.manifest.fingerprint:',
+        "if False:",
+        (f"{REPORT_TESTS}::test_each_configuration_sees_the_heldout_split_once",),
+    ),
+    Mutant(
+        "M15",  # a run over a subset of its split is accepted
+        "src/papyr/evaluation/runs.py",
+        "if question.split == split and question.id not in present:",
+        "if False:",
+        (f"{REPORT_TESTS}::test_a_run_must_be_exactly_its_split",),
+    ),
+    Mutant(
+        "M16",  # a changed measured prompt passes
+        "src/papyr/evaluation/measured.py",
+        "elif hashlib.sha256(prompt.read_bytes()).hexdigest() != digest:",
+        "elif False:",
+        (f"{MEASURED_TESTS}::test_a_changed_or_missing_measured_prompt_is_named",),
+    ),
+    Mutant(
+        "M17",  # a measured prompt that was deleted or renamed is skipped
+        "src/papyr/evaluation/measured.py",
+        'messages.append(f"{where}: {name} no longer exists; measure its replacement")',
+        "continue",
+        (f"{MEASURED_TESTS}::test_a_changed_or_missing_measured_prompt_is_named",),
+    ),
+    Mutant(
+        "M18",  # words split by a line-end hyphen aren't joined
+        "src/papyr/evaluation/text.py",
+        'joined = _LINE_END_HYPHEN.sub("", text)',
+        "joined = text",
+        (f"{GOLD_TESTS}::test_a_quote_split_across_lines_is_found_on_its_page",),
+    ),
+    Mutant(
+        "M19",  # a quote at the top of a committed line is accepted; only evidence is searched
+        "src/papyr/evaluation/gold.py",
+        'if "quote" in record or any("quote" in item',
+        'if any("quote" in item',
+        (f"{GOLD_TESTS}::test_a_quote_anywhere_in_a_committed_file_fails",),
     ),
 ]
 
