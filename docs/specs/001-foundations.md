@@ -1,6 +1,6 @@
 # 001 — Foundations (M0)
 
-Status: draft, awaiting the owner's approval. No code is written until it's approved.
+Status: approved by the owner on 2026-12-11.
 
 Milestone: M0 in [PROJECT.MD](../../PROJECT.MD#milestones).
 
@@ -49,6 +49,7 @@ M0 adds no product behaviour: no ingestion, retrieval or answering.
 | Docker images pinned by tag and digest | Owner, 2026-12-10 |
 | gitleaks in pre-commit and CI | Owner, 2026-12-10 |
 | Ruff rule sets E, W, F, I, B, UP, S, SIM, RUF and PT; line length 100 | Owner, 2026-12-10 |
+| Every choice listed under "Added during implementation" | Owner, 2026-12-11, approving this spec |
 
 Settled while drafting: the review gate's `"onFailure": "block"` key exists. Claude Code's settings schema for hooks (as bundled with Claude Code 2.1.341) describes it: a hook that "could not start …, timed out, exited with a code other than 0 or 2, or printed JSON that is invalid" counts as exit code 2 under `block`, so the tool call is blocked. That closes one of PR #1's known limitations.
 
@@ -178,7 +179,7 @@ In `.claude/agents/code-reviewer.md`:
 
 In `.claude/skills/spec-self-check/SKILL.md`, the examples "a fixed number of days in place of calendar months" and "privacy tiers" become Papyr ones: "a citation that names the right paper but the wrong page" and "spending limits".
 
-In `CLAUDE.md`, "Prompts" step 1, "the data's tier" becomes "what data leaves the machine". CLAUDE.md is the owner's file, so this one change is listed for the owner to approve here.
+In `CLAUDE.md`, "Prompts" step 1, "the data's tier" becomes "what data leaves the machine". CLAUDE.md is the owner's file; the owner approved this one change with this spec on 2026-12-11.
 
 ### CI
 
@@ -275,7 +276,7 @@ None. All eight questions of the first draft were answered by the owner on 2026-
 
 ## Added during implementation
 
-Proposed by Claude while closing review findings, and not yet confirmed by the owner. Once confirmed, each item moves to the decisions table with the owner's name and date.
+Proposed by Claude while closing review findings, and confirmed by the owner on 2026-12-11 when approving this spec (see the decisions table). Choices made while implementing M0 go in a new list below, for the owner's review in the M0 pull request.
 
 ### Test database
 
