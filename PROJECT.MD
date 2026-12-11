@@ -72,7 +72,7 @@ PostgreSQL with pgvector, in Docker. It holds paper metadata, sections, passages
 
 ### Generation model
 
-The Claude API through the official Anthropic SDK. The model is a config setting. The first choice is between Claude Haiku 5.5 and Claude Sonnet 5.5, made by running the gold set's `dev` split on both, at about $3.30 in total, and comparing score per dollar. Prices were checked on 2026-12-10 (per million tokens, input / output): Haiku 5.5 $0.10 / $0.50, Sonnet 5.5 $2 / $10, Opus 5.5 $4 / $20.
+The Claude API through the official Anthropic SDK. The model is a config setting. The first choice is between Claude Haiku 5.5 and Claude Sonnet 5.5, made by running the gold set's `dev` split on both, at about $3.30 in total (60 standard-mode answers per model, plus batch grading of all 120), and comparing score per dollar. Prices were checked on 2026-12-10 (per million tokens, input / output): Haiku 5.5 $0.10 / $0.50, Sonnet 5.5 $2 / $10, Opus 5.5 $4 / $20.
 
 ### Tracing
 
@@ -110,13 +110,13 @@ The guards:
 - Every call caps output length and runs at a low effort setting, raised only where the gold set shows it helps.
 - Prompts are cached where the cached part is long enough to qualify.
 
-Estimated from the 2026-12-10 prices, with about 6k tokens in and 1.5k out per answer: one answer costs about $0.0014 on Haiku 5.5 and $0.027 on Sonnet 5.5. Spec 002 chooses Sonnet 5.5 as the grader. Assuming grading one answer costs about as much as a Sonnet answer, grading 100 answers with batch pricing costs about $1.35, so a graded 100-question run costs about $1.42 with Haiku answering and $2.70 with Sonnet.
+Estimated from the 2026-12-10 prices, with about 6k tokens in and 1.5k out per answer (multi-paper summary answers may need more, so M4 checks the estimate against its first `dev` run): one answer costs about $0.0014 on Haiku 5.5 and $0.027 on Sonnet 5.5. Spec 002 chooses Sonnet 5.5 as the grader. Assuming grading one answer costs about as much as a Sonnet answer, grading 100 answers with batch pricing costs about $1.35, so a graded 100-question run costs about $1.42 with Haiku answering and $2.70 with Sonnet.
 
 ## Quality
 
 Every shipped prompt and retrieval change is measured.
 
-- **Gold set:** the owner picks 20–30 papers from the field. Claude drafts 100 questions, each with its answer and the passages that support it, mixing single-paper, multi-paper and (for later) multi-hop questions, factual questions and summaries that critically assess a paper's methodology, contributions and conclusions. The owner checks every one.
+- **Gold set:** the owner picks 20–30 papers from the field. Claude drafts 100 questions, each with its answer and the passages that support it, mixing single-paper, multi-paper and (for later) multi-hop questions, factual questions and summaries of a paper's methodology, contributions, discussion and conclusions, at least half of them critical of the work. The owner checks every one.
 - **Splits:** `dev` for tuning and a held-out split run once per measured change. The exact sizes are set in the gold-set spec.
 - **Metrics:** retrieval recall (are the supporting passages retrieved?), citation precision (does each cited passage support its claim?), answer correctness, abstention (does Papyr decline when the library has no answer?), cost per answer, and 95th-percentile latency. The bars are set in the gold-set spec.
 - Evaluation runs are local commands. CI can't run them, because the PDFs aren't in the repository.
@@ -164,4 +164,4 @@ These are decided in the spec that needs them, not here:
 | 2026-12-10 | The reviewer's leftover checks from the old project are adapted in M0. |
 | 2026-12-11 | PyMuPDF (AGPL-3.0, or a commercial licence) is used, from M1. Papyr can't be distributed under a licence incompatible with the AGPL unless PyMuPDF is replaced or licensed commercially. |
 | 2026-12-11 | Gold set: 50 questions (20 single, 15 multi, 7 multi-hop, 8 unanswerable), 30 `dev` / 20 held-out; evidence quotes stay local; Claude Code may read the gold-set papers, quotes and runs during M1–M4; the judge is Sonnet 5.5, decided in spec 002 and built in M4. |
-| 2026-12-11 | Gold set grows to 100 questions: 50 summary questions on methodology, contributions, discussion and conclusions, at least half of them critical of the work, tagged `focus: summary` and reported in their own rows. Split 60 `dev` / 40 held-out (spec 002, amendment). |
+| 2026-12-11 | Gold set grows to 100 questions: 50 summary questions on methodology, contributions, discussion and conclusions (32 single-paper, 12 multi-paper, 6 multi-hop), at least 25 of them critical of the work; tagged `focus: summary` and `critical`, and reported in their own rows. Split 60 `dev` / 40 held-out (spec 002, amendment). |
