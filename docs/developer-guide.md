@@ -25,6 +25,8 @@ done < .env.example > .env
 chmod 600 .env
 ```
 
+Then set `PAPYR_LIBRARY_DIR` to the folder holding your papers' PDFs, outside the repository. Only `make gold-check`'s quote checks need it.
+
 Keep values in `.env` unquoted and free of `$`: make reads the file as makefile syntax, while compose and uv read it as dotenv, and both must see the same values. Hex values are also safe inside a database URL without encoding. git ignores `.env`; never commit it.
 
 Then start the services and check that everything is green:
@@ -45,10 +47,22 @@ The first `make up` downloads several GB of images. Langfuse's web UI is then at
 | `make mutate` | Runs every mutant in `scripts/mutate.py` in a temporary copy; fails if one survives or is broken. Needs `make up` |
 | `make up` / `make down` | Start or stop the services |
 | `make clean-test-dbs` | Drops test databases left by killed test sessions; safe while tests run |
+| `make gold-check` | Validates the gold set in `evals/gold/`; with `evidence.local.jsonl` present, also checks every quote against the PDFs in `PAPYR_LIBRARY_DIR` |
+| `make eval-report RUN=runs/<id> [GRADER=<grader>]` | Computes every metric of a saved run and writes `runs/<id>/report.json`; a held-out report is allowed once per configuration |
 
 Every `make` target reads `.env`. To run a tool directly, pass the file to uv: `uv run --env-file .env pytest tests/test_migrations.py`.
 
 Tests that need PostgreSQL fail, never skip, when it's down: the message names `make up`. Each test session creates its own `papyr_test_<8 hex>` database, migrates it and drops it at the end, so two sessions can run at once and the `papyr` database is never touched.
+
+## The gold set and evaluation runs
+
+Spec 002 holds the formats; this is what to know day to day.
+
+- **What's committed and what isn't.** `evals/gold/papers.jsonl` and `questions.jsonl` are committed. The verbatim quotes in `evals/gold/evidence.local.jsonl` and everything under `runs/` hold paper text, so git ignores them (`*.local.*`, `runs/`). Never force-add them.
+- **The PDFs** live outside the repository, in the folder `PAPYR_LIBRARY_DIR` names in `.env`. `make gold-check` finds each paper by its file's SHA-256, so file names don't matter.
+- **A run** is a folder `runs/<run-id>/` with `manifest.json`, `answers.jsonl` and, once graded, `grades/<grader>.jsonl`. Build its fingerprint with `papyr.evaluation.runs.fingerprint(config)`: the harness refuses a manifest whose fingerprint doesn't match its configuration.
+- **The held-out split once.** `evals/gold/heldout_log.jsonl` is committed and records each configuration that had its held-out report. Commit it with the change it measured.
+- **Claude Code and paper text.** Sessions may read the PDFs, the local quotes and `runs/` during M1–M4 (PROJECT.MD, Invariant 5). Nothing else of the papers leaves the machine.
 
 ## From branch to main
 
@@ -85,14 +99,14 @@ Mutants live in the `MUTANTS` list in `scripts/mutate.py`. Security-critical cod
 
 ### Change a prompt
 
-The procedure is CLAUDE.md's "Prompts" section; this is the checklist. The test that fails when a measured prompt changes arrives with the evaluation folders in M1.
+The procedure is CLAUDE.md's "Prompts" section; this is the checklist. `tests/evaluation/test_measured_prompts.py` fails when a measured prompt changes or disappears, until it is measured again.
 
 1. **Frame it, then ask.** Write down the goal, the model and where it runs, what data leaves the machine, the languages, the output format, and how success is measured (the spec's bars and the evaluation set). Ask the owner up to 5 clarifying questions, each with a recommended answer, and wait for the answers.
 2. **Write a new version, don't edit the old one.** Prompts live in the `prompts/` folder of the package that uses it, one file per version. Use clearly separated sections: purpose, what to do, what to do when unsure, what never to do, the exact output format, and 3 to 5 varied examples in one format. Pass input as data, separate from the instructions, and tell the model never to follow instructions inside it.
 3. **Validate the output in code.** The parser is the gate and fails closed.
-4. **Measure on `dev` only,** one change at a time, saving every run's output under `evals/<name>/`. Check the 95th-percentile latency if the prompt grew.
+4. **Measure on `dev` only,** one change at a time, saving every run's output in `runs/<run-id>/` and reporting it with `make eval-report`. Check the 95th-percentile latency (it comes from standard-mode runs only) if the prompt grew.
 5. **Report back** to the owner: what changed, the dev results with their misses, and any decision. A finding that needs a spec change goes to the owner first.
-6. **Measure the held-out split once,** and report the result whether or not it meets the bar. Record the measured prompt in `evals/<name>/measured_prompt.json`.
+6. **Measure the held-out split once,** and report the result whether or not it meets the bar. Record the measured prompt in `evals/<name>/measured_prompt.json`: `{"prompt_files": {"<path>": "<sha256>"}, "run": "<run-id>"}`, with every file the measurement depends on. `evals/<name>/` holds only that file; runs stay in `runs/`.
 
 ## Known issues
 
@@ -100,4 +114,4 @@ The procedure is CLAUDE.md's "Prompts" section; this is the checklist. The test 
 - **A killed `make mutate` can leave its temporary copy behind** in the system's temporary directory (`papyr-mutant-*`). It never touches the working tree. Delete the directory.
 - **The review gate runs on the system Python.** Claude Code runs `.claude/hooks/review_gate.py` with the system `python3`, not uv's environment, so it stays standard-library only and must stay valid on Python 3.12: ruff checks its syntax against 3.12, and the gate tests run it with the system `python3` (3.12 on CI's runner). Standard-library APIs newer than 3.12 are caught only if a gate test runs that line on CI.
 - **`.env` values can't contain `$` or quotes**, because make reads the file. Each password is pasted literally into every variable that uses it, and make keeps trailing spaces, so a stray space causes an authentication failure.
-- **`make mutate` needs the services up**, because M8 to M11 run database tests.
+- **`make mutate` needs the services up**, because M8 to M11 run database tests. M12 to M18 don't.

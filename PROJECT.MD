@@ -162,4 +162,5 @@ These are decided in the spec that needs them, not here:
 | 2026-12-10 | FastAPI backend as the product, CLI first, web UI later. |
 | 2026-12-10 | Obsidian through plain Markdown in a `Papyr/` subfolder, after v1. |
 | 2026-12-10 | The reviewer's leftover checks from the old project are adapted in M0. |
+| 2026-12-11 | PyMuPDF (AGPL-3.0, or a commercial licence) is used, from M1. Papyr can't be distributed under a licence incompatible with the AGPL unless PyMuPDF is replaced or licensed commercially. |
 | 2026-12-11 | Gold set: 50 questions (20 single, 15 multi, 7 multi-hop, 8 unanswerable), 30 `dev` / 20 held-out; evidence quotes stay local; Claude Code may read the gold-set papers, quotes and runs during M1–M4; the judge is Sonnet 5.5, decided in spec 002 and built in M4. |
