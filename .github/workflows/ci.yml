@@ -65,6 +65,13 @@ jobs:
       - name: Install the locked environment
         run: uv sync --locked
 
+      - name: Show the Pythons in use
+        # The project's (pinned by .python-version) and the system python3, which the review gate
+        # tests run the hook with, as Claude Code does.
+        run: |
+          uv run python --version
+          echo "system python3: $(command -v python3) $(python3 --version)"
+
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/pre-commit
