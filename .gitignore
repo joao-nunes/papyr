@@ -1,0 +1,12 @@
+# Secrets
+.env
+
+# Python and tool caches
+__pycache__/
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Papers stay on the machine (PROJECT.MD, Invariant 5). M2 decides where the library lives.
+*.pdf

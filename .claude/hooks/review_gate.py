@@ -78,7 +78,7 @@ GIT = shutil.which("git") or "/usr/bin/git"
 
 def git(cwd: str, *args: str) -> str:
     # Only fixed git subcommands from this file; nothing from the hook input reaches args.
-    return subprocess.run(  # noqa: S603
+    return subprocess.run(
         [GIT, *args], cwd=cwd, capture_output=True, text=True, check=True
     ).stdout.strip()
 
@@ -165,7 +165,7 @@ def listed_transcript(line: str) -> Path:
     """The transcript a line of reviews.jsonl names, or a path that doesn't exist."""
     try:
         return Path(json.loads(line)["transcript"])
-    except (json.JSONDecodeError, KeyError, TypeError):
+    except json.JSONDecodeError, KeyError, TypeError:
         return Path()
 
 
@@ -205,7 +205,7 @@ def deny(reason: str) -> int:
 
 def pushed_elsewhere(cwd: str, head: str) -> bool:
     """Whether the branch's push ref holds commits HEAD doesn't, which gh would open the PR with."""
-    pushed = subprocess.run(  # noqa: S603
+    pushed = subprocess.run(
         [GIT, "rev-parse", "--verify", "--quiet", "@{push}"],
         cwd=cwd,
         capture_output=True,
@@ -214,7 +214,7 @@ def pushed_elsewhere(cwd: str, head: str) -> bool:
     ).stdout.strip()
     if not pushed:
         return False
-    ancestor = subprocess.run(  # noqa: S603
+    ancestor = subprocess.run(
         [GIT, "merge-base", "--is-ancestor", pushed, head], cwd=cwd, check=False
     )
     return ancestor.returncode != 0
@@ -269,5 +269,3 @@ if __name__ == "__main__":
     if mode == "check":
         sys.exit(check(payload))
     sys.exit(f"usage: review_gate.py record|check (got {mode!r})")
-
-
