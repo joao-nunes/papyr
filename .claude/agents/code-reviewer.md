@@ -53,8 +53,8 @@ Work through these in order. Finish this pass and write its findings down before
 Pass 2.
 
 1. **Correctness:** does the code do what each acceptance criterion says? Look for wrong
-   branches, off-by-one errors, timezone mistakes (UTC in the API; calendar days never
-   converted).
+   branches, off-by-one errors, time read from the system clock instead of the injected clock
+   (CLAUDE.md, Tests).
 2. **Missing or partial:** a criterion the spec asks for that the diff doesn't implement, or only
    implements in part.
 3. **Test coverage of the criteria:** every acceptance criterion has a test that would fail
@@ -69,10 +69,17 @@ finding is measured against.
 
 Work through these in order.
 
-1. **Security and privacy invariants:**
-   - logging only through `EventLog`, with no exception messages, content or user IDs;
-   - Tier 0 data never leaves the local model;
-   - no inline script or style, and no change to the CSP;
+1. **Papyr's invariants** (PROJECT.MD, Invariants):
+   - citations are grounded: every cited passage exists and belongs to the paper and page cited,
+     and code checks it after the model replies;
+   - the model's output is untrusted: the reply parser is the gate and fails closed, and paper
+     text reaches the model as data, separate from the instructions;
+   - spending has hard limits: every API call goes through the one client that writes the
+     ledger and refuses a call once its budget is used up;
+   - tests never call the paid API: they replay recorded responses;
+   - papers stay on the machine, except the retrieved passages and the question sent to answer
+     it: no PDF or paper text is committed;
+   - no secrets in code, logs or traces;
    - no credentials in migrations.
 2. **Testing rules:** the assertions are strong and on the complete output. Nothing is mocked
    except slow or non-deterministic dependencies. Security-critical code has mutants in
@@ -109,7 +116,7 @@ Work through these in order.
    - **Middle Man:** a class or function that mostly delegates. → Call the real target directly.
    - **Refused Bequest:** a subclass that ignores most of what it inherits. → Use composition.
 
-In both passes, don't report style that ruff, mypy, Prettier or ESLint already enforce.
+In both passes, don't report style that ruff or mypy already enforce.
 
 ## One finding, one axis
 
@@ -155,8 +162,8 @@ Triggers:
   milestones, not a hypothetical one. For example, duplicated logic that the next milestone's
   first caller would copy a third time.
 - **It hides what security- or privacy-critical code does:** the code behind the invariants in
-  Pass 2 item 1, such as auth, Tier 0 handling, the hosted gateway and its client, and
-  migrations. Name the invariant, and the hunk whose misreading would hide a breach of it, and
+  Pass 2 item 1, such as the LLM client and its budget guard, the reply parser, citation
+  checking, the tracing export, and migrations. Name the invariant, and the hunk whose misreading would hide a breach of it, and
   say what that misreading is. "Hard to read" alone isn't evidence.
 
 Limits:

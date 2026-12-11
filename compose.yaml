@@ -7,6 +7,9 @@
 x-langfuse-env: &langfuse-env
   DATABASE_URL: postgresql://postgres:${LANGFUSE_POSTGRES_PASSWORD:?set in .env}@langfuse-postgres:5432/postgres
   NEXTAUTH_URL: http://localhost:3000
+  # Listen on every interface inside the container (the default is the container's hostname),
+  # so health checks can use 127.0.0.1. The host still publishes ports on 127.0.0.1 only.
+  HOSTNAME: 0.0.0.0
   SALT: ${LANGFUSE_SALT:?set in .env}
   ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?set in .env}
   # Papers stay on the machine (PROJECT.MD, Invariant 5): no usage data leaves it either.
@@ -87,7 +90,7 @@ services:
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?set in .env}
       LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: http://minio:9000
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO /dev/null http://$$(hostname -i):3000/api/public/health || exit 1"]
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/public/health"]
       interval: 5s
       timeout: 5s
       retries: 40
@@ -100,7 +103,12 @@ services:
     environment:
       <<: *langfuse-env
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO /dev/null http://$$(hostname -i):3030/api/health || exit 1"]
+      # The worker image has no wget or curl.
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3030/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
       interval: 5s
       timeout: 5s
       retries: 40

@@ -49,7 +49,8 @@ M0 adds no product behaviour: no ingestion, retrieval or answering.
 | Docker images pinned by tag and digest | Owner, 2026-12-10 |
 | gitleaks in pre-commit and CI | Owner, 2026-12-10 |
 | Ruff rule sets E, W, F, I, B, UP, S, SIM, RUF and PT; line length 100 | Owner, 2026-12-10 |
-| Every choice listed under "Added during implementation" | Owner, 2026-12-11, approving this spec |
+| Every choice listed under "Added during implementation" before "Chosen while implementing M0" | Owner, 2026-12-11, approving this spec |
+| Langfuse v4, without its optional AI gateway, in place of v3 | Owner, 2026-12-11 |
 
 Settled while drafting: the review gate's `"onFailure": "block"` key exists. Claude Code's settings schema for hooks (as bundled with Claude Code 2.1.341) describes it: a hook that "could not start …, timed out, exited with a code other than 0 or 2, or printed JSON that is invalid" counts as exit code 2 under `block`, so the tool call is blocked. That closes one of PR #1's known limitations.
 
@@ -93,7 +94,7 @@ pre-commit doesn't run pytest. The database tests need the services up, and docs
 
 - **PostgreSQL with pgvector**, holding the `papyr` database. Test databases are created and dropped by the fixture (below).
 - **GROBID**, with a compose health check on its `/api/isalive` endpoint.
-- **Langfuse v3**: its web app and worker, plus the ClickHouse, Redis, MinIO and PostgreSQL it needs, with a compose health check on `/api/public/health`.
+- **Langfuse v4** (without its optional AI gateway; owner, 2026-12-11): its web app and worker, plus the ClickHouse, Redis, MinIO and PostgreSQL it needs, with a compose health check on `/api/public/health`.
 - Every service has a compose health check, so `docker compose up --wait` waits for each to be healthy, not only running. Compose runs no one-shot services. If implementation needs one (for example to create a bucket), it is named in "Added during implementation" and AC2 excludes only it.
 - Every published port is bound to `127.0.0.1`, so nothing is reachable from the network.
 - Every image is pinned as `<name>:<tag>@sha256:<digest>`, in `compose.yaml` and in CI.
@@ -148,7 +149,7 @@ The interface: `scripts/mutate.py [--repo DIR] [--mutants FILE] [--timeout SECON
 
 The script prints one line per mutant and exits non-zero if any mutant survived or was broken. A run killed with SIGKILL can leave its temporary copy behind in the system's temporary directory; it never touches the live tree.
 
-M0's mutants: M1–M7 are in `review_gate.py`, and M8 and M9 are in the code that keeps tests away from the real library. M8 and M9 need PostgreSQL, so `make mutate` needs `make up` first.
+M0's mutants: M1–M7 are in `review_gate.py`, and M8–M11 are in the code that keeps tests away from the real library. M8–M11 need PostgreSQL, so `make mutate` needs `make up` first.
 
 | # | Mutation | Caught by |
 |---|---|---|
@@ -161,6 +162,8 @@ M0's mutants: M1–M7 are in `review_gate.py`, and M8 and M9 are in the code tha
 | M7 | `SHELL_QUOTING` removes nothing, so quoted words hide a PR command | AC4 example "`gh pr 'create'`" |
 | M8 | `tests/conftest.py`: the fixture runs migrations in the database the URL names, not the one it created | AC3 guard example (the stand-in gains an `alembic_version` table) |
 | M9 | `scripts/clean_test_dbs.py`: the pattern's underscores become `.`, as `_` behaves in `LIKE` | AC3 clean-up example (the sentinel `papyrxtestx<random>` is dropped) |
+| M10 | `scripts/clean_test_dbs.py`: advisory locks are ignored | AC3 lock-skip example |
+| M11 | `tests/dbtools.py`: tests create their databases without the advisory lock | AC3 example "the fixture really holds the lock" |
 
 Mutants run against the same PostgreSQL server as the real library, so M8 and M9 are chosen so they can't touch `papyr`. M9's loosened pattern still requires `test` or `guard` and 8 hex characters, so it can't match `papyr`. M8 names only the guard example, which doesn't use the session fixture, so the mutated fixture runs only in the nested session, whose URL names the stand-in.
 
@@ -240,7 +243,7 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 - After `record` runs for another agent's transcript with the same verdict (another agent's verdict), `check` denies it with "hasn't passed".
 
 **AC6 — Mutation testing catches what it should, and never touches the live tree.**
-- With services up, `make mutate` reports M1–M9 as killed and exits 0.
+- With services up, `make mutate` reports M1–M11 as killed and exits 0.
 - A mutant whose tests can't catch it (a mutation in a comment) is reported as survived, and the script exits non-zero.
 - A mutant whose text occurs twice, or not at all, is reported as broken, and the script exits non-zero.
 - A mutant naming a test path that doesn't exist is reported as broken, not killed.
@@ -269,6 +272,7 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 
 - `compose.yaml`, the Makefile and the CI workflow: AC2 and AC8 check them by running them, and a unit test would only repeat their text.
 - The developer guide: AC10 is checked by following it once on a fresh clone.
+- Checked once by hand, not by pytest, because they run the whole toolchain or the whole suite: AC1's examples, AC2, AC7, AC9's pre-commit, gitleaks and `git status` examples, `make mutate` (AC6's first example), and stopping the real PostgreSQL service (AC3; the test uses an unreachable server instead). AC8 is checked by the M0 pull request's own CI runs. The fake token for AC9 is generated at run time and never written to a tracked file.
 
 ## Open questions
 
@@ -321,3 +325,17 @@ Proposed by Claude while closing review findings, and confirmed by the owner on 
 1. **The review gate tests strip `GIT_*` environment variables,** and record reviews only through the hook's `record` mode.
 2. **The guide records that the hook runs on the system Python.**
 3. **The reviewer's list of risky areas also names the reply parser and the tracing export,** besides the LLM client and its budget guard, citation checking, and migrations.
+
+### Chosen while implementing M0 (for the owner's review in the M0 pull request)
+
+1. **Langfuse v4 without its AI gateway**, decided by the owner on 2026-12-11 (the spec said v3; v4 is the current release). Its containers get `HOSTNAME=0.0.0.0` so they listen inside the container on every interface and health checks can use `127.0.0.1`; host ports stay on `127.0.0.1`. The worker's health check uses `node`, since its image has no `wget` or `curl`. Langfuse's telemetry is turned off.
+2. **Images:** `pgvector/pgvector:1.0.0-pg18` (PostgreSQL 18, volume at `/var/lib/postgresql`), `lfoppiano/grobid:0.9.1-crf`, ClickHouse 26.3.62.3, Redis 7.4.12, PostgreSQL 17.12 for Langfuse, and Chainguard's MinIO, whose only free tag is `latest` (pinned by digest like the rest). Only Papyr's PostgreSQL, GROBID, Langfuse's web UI and MinIO's API (for the SDK's media uploads) publish ports.
+3. **pytest's import path is `["src", "tests"]`.** Test helpers live in `tests/dbtools.py`; the nested session's probe is `tests/probes/probe_session.py`, which pytest never collects on its own.
+4. **Two AC3 examples run in an equivalent form:** "PostgreSQL stopped" uses an unreachable server (port 1) rather than stopping the shared service mid-suite, and "URL unset" runs the nested session with `python -m pytest` rather than `uv run pytest`.
+5. **`mutate.py` runs pytest with `PYTHONDONTWRITEBYTECODE=1`.** Fault injection found that otherwise a same-length mutation written within a second of the baseline runs the baseline's stale bytecode and survives. The killed-mutant example asserts the setting; this fault can't be a kept mutant, because `mutate.py` would have to mutation-test itself under the setting it removes.
+6. **Mutants M10 and M11** for the advisory lock, from fault injection: the clean-up ignoring locks, and tests creating databases without one. Both can only reach `papyr_test_*` databases.
+7. **The Makefile's `PYTHON` variable** (default `uv run python`) runs the scripts; tests pass `PYTHON=<sys.executable>` so a mutant's copy doesn't build a fresh environment.
+8. **`make clean-test-dbs` connects through `PAPYR_TEST_DATABASE_URL`,** and reports a database PostgreSQL refuses to drop because it has a connection as skipped, then continues and exits 0.
+9. **CI's gitleaks range:** a pull request's base to head; a push to `main`, `before..after`; a new branch, everything reachable from it. gitleaks runs from its Docker image, pinned by digest.
+10. **pre-commit's gitleaks hook is pinned to a commit** (v8.30.0); ruff and mypy run as local hooks through `uv run`.
+11. **The hook uses Python 3.14's unparenthesised `except A, B:`,** as ruff's formatter writes it for the 3.14 target. The system Python that runs the hook is 3.14.4.

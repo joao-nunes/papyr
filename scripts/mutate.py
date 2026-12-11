@@ -10,7 +10,7 @@ A mutant is killed only if the mutated run exits 1 (tests failed) after a passin
 survived if it exits 0, and broken otherwise: a failing baseline, text found zero or several
 times, a wrong test path, a collection error, or a run that hits the time limit. A hang counts as
 broken, not killed, so `make mutate` fails until a test catches the hang with a limit of its own.
-M8 and M9 need PostgreSQL (`make up`); they are chosen so they can't touch the `papyr` database.
+M8 to M11 need PostgreSQL (`make up`); they are chosen so they can't touch the `papyr` database.
 """
 
 from __future__ import annotations
@@ -107,6 +107,20 @@ MUTANTS = [
         'PATTERN = re.compile(r"^papyr_(test|guard)_[0-9a-f]{8}$")',
         'PATTERN = re.compile(r"^papyr.(test|guard).[0-9a-f]{8}$")',
         (f"{DB_TESTS}::test_clean_up_drops_leftovers_only",),
+    ),
+    Mutant(
+        "M10",  # the clean-up ignores advisory locks; its pattern still limits it to test databases
+        "scripts/clean_test_dbs.py",
+        "if row != (True,):",
+        "if False:",
+        (f"{DB_TESTS}::test_clean_up_skips_a_locked_database_with_no_connection",),
+    ),
+    Mutant(
+        "M11",  # tests create their databases without the advisory lock
+        "tests/dbtools.py",
+        '    admin.execute("SELECT pg_advisory_lock(hashtext(%s))", (name,))',
+        "    pass",
+        (f"{DB_TESTS}::test_fixture_holds_its_database_lock",),
     ),
 ]
 

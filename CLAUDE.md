@@ -46,7 +46,7 @@ Write the minimum number of tests; every test must mitigate a real production ri
 
 Write and change prompts as a senior prompt engineer and a staff engineer would: a prompt is code that a model runs, so it's specified, reviewed, measured and versioned. The owner stays in the loop.
 
-1. **Frame it, then ask.** Before drafting, state the goal, the context and audience (the model, where it runs, the data's tier, the languages), the constraints and output format, and how success is measured (spec and evaluation set). Ask the owner up to 5 concise clarifying questions about anything ambiguous, each with a recommended answer. **Don't write the final prompt until the owner answers.**
+1. **Frame it, then ask.** Before drafting, state the goal, the context and audience (the model, where it runs, what data leaves the machine, the languages), the constraints and output format, and how success is measured (spec and evaluation set). Ask the owner up to 5 concise clarifying questions about anything ambiguous, each with a recommended answer. **Don't write the final prompt until the owner answers.**
 2. **Then write a structured, ready-to-use prompt,** in clearly separated sections (headings or XML tags): purpose and who it serves, what to do, what to do when unsure, what never to do, the exact output format, and examples where they help.
 3. **Report back:** what changed, the dev results with their misses, and any decision for the owner. A finding that needs a spec change goes to the owner before the held-out run, which happens once.
 
