@@ -47,6 +47,7 @@ def question(
         "id": qid,
         "split": split,
         "type": kind,
+        "focus": "fact",
         "status": "checked",
         "question": f"What does {qid} ask?",
         "answer": f"The answer to {qid}.",

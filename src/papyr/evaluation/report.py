@@ -6,7 +6,15 @@ from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
 
-from papyr.evaluation.gold import ANSWERABLE, QUOTES_FILE, TYPES, GoldSet, Question, Quote
+from papyr.evaluation.gold import (
+    ANSWERABLE,
+    QUOTES_FILE,
+    SUMMARY_TYPES,
+    TYPES,
+    GoldSet,
+    Question,
+    Quote,
+)
 from papyr.evaluation.records import Problems, read_jsonl, text
 from papyr.evaluation.runs import Answer, Grade, Run
 from papyr.evaluation.text import longest_common_run, words
@@ -15,6 +23,15 @@ RECALL_KS = (5, 10, 20)
 MATCH_SHARE = 0.8  # of a quote's words, in one run of consecutive words, rounded up
 POINTS = {"correct": 1.0, "partial": 0.5, "incorrect": 0.0}
 OVERALL_TYPES = ("single", "multi", "unanswerable")  # multihop has no bars in v1
+SUMMARY_OVERALL = ("single", "multi")  # multi-hop summaries stay out, as in the factual rows
+# (row name, focus, types, critical questions only): spec 002, Metrics
+ROWS: tuple[tuple[str, str, tuple[str, ...], bool], ...] = (
+    *((kind, "fact", (kind,), False) for kind in TYPES),
+    ("overall", "fact", OVERALL_TYPES, False),
+    *((f"summary {kind}", "summary", (kind,), False) for kind in SUMMARY_TYPES),
+    ("summary", "summary", SUMMARY_OVERALL, False),
+    ("summary critical", "summary", SUMMARY_OVERALL, True),
+)
 
 HELDOUT_LOG = "heldout_log.jsonl"
 
@@ -77,9 +94,17 @@ def build(
     questions = tuple(by_id[answer.id] for answer in run.answers)
     recall = _recall_function(gold, quotes, answers)
     rows: dict[str, dict[str, Metric]] = {}
-    for name, types in [*((kind, (kind,)) for kind in TYPES), ("overall", OVERALL_TYPES)]:
-        selected = [question for question in questions if question.type in types]
+    for name, focus, types, critical_only in ROWS:
+        selected = [
+            question
+            for question in questions
+            if question.focus == focus
+            and question.type in types
+            and (question.critical or not critical_only)
+        ]
         rows[name] = _row(selected, answers, run.has_answers(), recall, grades)
+    if run.has_answers():
+        rows["all answers"] = {"citation_precision": _citation_precision(list(questions), grades)}
     return {
         "run": run.manifest.run_id,
         "split": run.manifest.split,

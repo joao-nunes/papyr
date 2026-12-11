@@ -183,6 +183,30 @@ MUTANTS = [
         'if any("quote" in item',
         (f"{GOLD_TESTS}::test_a_quote_anywhere_in_a_committed_file_fails",),
     ),
+    Mutant(
+        "M20",  # the factual type and overall rows count summary questions too
+        "src/papyr/evaluation/report.py",
+        "if question.focus == focus\n",
+        'if (question.focus == focus or focus == "fact")\n',
+        (
+            f"{REPORT_TESTS}::test_summaries_have_their_own_rows_and_stay_out_of_the_factual_ones",
+            f"{REPORT_TESTS}::test_summaries_stay_out_of_the_factual_recall_and_abstention",
+        ),
+    ),
+    Mutant(
+        "M21",  # a summary question of type unanswerable is accepted
+        "src/papyr/evaluation/gold.py",
+        'if question.focus == "summary" and question.type not in SUMMARY_TYPES:',
+        "if False:",
+        (f"{GOLD_TESTS}::test_a_broken_gold_set_fails_naming_the_line",),
+    ),
+    Mutant(
+        "M22",  # the summary critical row counts every summary, critical or not
+        "src/papyr/evaluation/report.py",
+        "and (question.critical or not critical_only)",
+        "and True",
+        (f"{REPORT_TESTS}::test_summaries_have_their_own_rows_and_stay_out_of_the_factual_ones",),
+    ),
 ]
 
 
