@@ -74,6 +74,8 @@ docs/developer-guide.md
 
 ruff and mypy cover `src`, `tests`, `scripts` and `.claude/hooks`. Claude Code runs the hook with the system `python3`, not uv's environment, so `review_gate.py` stays standard-library only. It must also run on that system Python (3.14.4 on the owner's machine today), which the guide records under Known issues, since mypy and the tests use uv's interpreter.
 
+The owner's ruff rule set S flags pytest's `assert` (S101) and starting programs with `subprocess` (S603, S607). `pyproject.toml` ignores S101, S603 and S607 in `tests/`, and S603 and S607 in `scripts/` and `.claude/hooks/`, which run git and pytest with fixed argument lists. Every other S rule stays on everywhere, `shell=True` (S602) included. The hook's three `# noqa: S603` comments are removed, since RUF100 would flag them as unused.
+
 ### Make targets
 
 | Target | Does |
@@ -98,15 +100,24 @@ pre-commit doesn't run pytest. The database tests need the services up, and docs
 
 ### Test database
 
-A session-scoped pytest fixture connects to the server named by `PAPYR_TEST_DATABASE_URL` (defaulting to the compose service's maintenance database). It creates a new database named `papyr_test_<8 random hex characters>`, runs every migration, hands tests a connection, and drops that database at the end of the session.
+A session-scoped pytest fixture opens an admin connection to the database that `PAPYR_TEST_DATABASE_URL` names. On that connection it takes the advisory lock for a new name, `papyr_test_<8 random hex characters>` (see below), creates that database, runs every migration in it, and hands tests a connection to it. At the end of the session it drops that database and releases the lock. The URL has no default in code: if it is unset, the fixture fails with a message naming `.env`.
 
-The fixture only ever drops the database it created, whatever the URL names, so pointing the URL at `papyr` can't destroy the real library. Each session gets its own database, so two sessions at once (for example `make test` in two terminals) don't collide.
+The fixture only ever migrates and drops the database it created, whatever the URL names, so pointing the URL at `papyr` can't change or destroy the real library. Each session gets its own database, so two sessions at once (for example `make test` in two terminals) don't collide.
 
-A session killed before its teardown (SIGKILL, or Ctrl-C twice) leaves its database behind. `make clean-test-dbs` drops those, and the guide lists this under Known issues. It issues a plain `DROP DATABASE` for each, never `WITH (FORCE)`: PostgreSQL refuses to drop a database that has a connection, so a running session's database survives. The script prints each database it skips this way and still exits 0. A session caught in the moment between creating its database and connecting to it can still lose it; that session then fails with PostgreSQL's "does not exist" error, and the guide lists this too.
+A session killed before its teardown (SIGKILL, or Ctrl-C twice) leaves its database behind. `make clean-test-dbs` drops those, and the guide lists this under Known issues. The script:
+
+- considers only names matching `^papyr_(test|guard)_[0-9a-f]{8}$`, checked in Python rather than with SQL `LIKE`, where `_` is a wildcard;
+- skips any database whose advisory lock it can't take with `pg_try_advisory_lock`, because its creator is still running;
+- drops the rest with a plain `DROP DATABASE`, never `WITH (FORCE)`, as a second safeguard: PostgreSQL refuses to drop a database that has a connection;
+- prints each database it skips and still exits 0.
+
+**The advisory lock.** Every test that creates a database (the fixture, the round-trip test and the guard test) takes a session-level advisory lock keyed on the database's name (`pg_advisory_lock(hashtext(name))`), on its admin connection, before `CREATE DATABASE`. It holds the lock until after `DROP DATABASE`. So a database is never without its lock while its creator lives, even when nothing is connected to it: between Alembic's commands, or while the guard's nested session hasn't connected yet. A crashed creator's connection closes, and PostgreSQL releases its lock. A hash collision between two names can only make the script skip a database, never drop one in use. That makes `make clean-test-dbs` safe while any number of test sessions run.
 
 The migration round-trip test (AC3) creates and drops a database of its own, also named `papyr_test_<random>`, so a failure halfway through can't break the other tests' database.
 
 Alembic reads its URL from `PAPYR_DATABASE_URL` in `env.py` (the fixture passes its own database's URL). `alembic.ini` holds no `sqlalchemy.url`, so no credential is ever committed with the migrations.
+
+**Where the URLs and passwords come from.** The Makefile reads `.env` (`-include .env` and `export`), so every `make` target sees `PAPYR_DATABASE_URL`, `PAPYR_TEST_DATABASE_URL` and the compose passwords. Running a tool directly takes `uv run --env-file .env`, which the guide shows. No URL or password appears in code. In CI, the workflow sets a fixed throwaway password for its PostgreSQL service container, and the two URLs built from it, as plain job environment values. That container exists only for the job and is reachable only on the runner, so the value protects nothing. AC8's passing run shows gitleaks doesn't flag it.
 
 If PostgreSQL isn't reachable, the tests that need it fail with a message naming `make up`. They don't skip, because a skipped database test hides a broken migration.
 
@@ -120,7 +131,7 @@ For each mutant, the script:
 2. runs the named tests there, unmutated, as a baseline. If they don't pass, the mutant is broken;
 3. checks the mutant's text occurs exactly once in the copied file. Zero or several occurrences make the mutant broken;
 4. writes the mutated file in the copy and runs the named tests there;
-5. counts the mutant as killed only if pytest exits 1 (tests failed), as survived if it exits 0, and as broken for any other exit code (for example 4 or 5: a wrong test path or no tests collected);
+5. counts the mutant as killed only if pytest exits 1 (tests failed), as survived if it exits 0, and as broken for any other exit code (for example 2, when the mutation breaks a test module's import so collection fails);
 6. deletes the temporary directory.
 
 Tests find the files they test relative to their own location, so they test the copy when run in it. pytest runs in the copy with the live environment's interpreter, and the pytest configuration puts `src` first on the import path (`pythonpath = ["src"]`), so `import papyr` loads the copy's mutated package, not the live one that uv's editable install points to.
@@ -131,7 +142,7 @@ The interface: `scripts/mutate.py [--repo DIR] [--mutants FILE] [--timeout SECON
 
 The script prints one line per mutant and exits non-zero if any mutant survived or was broken. A run killed with SIGKILL can leave its temporary copy behind in the system's temporary directory; it never touches the live tree.
 
-M0's mutants, all in `review_gate.py`:
+M0's mutants: M1–M7 are in `review_gate.py`, and M8 and M9 are in the code that keeps tests away from the real library. M8 and M9 need PostgreSQL, so `make mutate` needs `make up` first.
 
 | # | Mutation | Caught by |
 |---|---|---|
@@ -142,6 +153,10 @@ M0's mutants, all in `review_gate.py`:
 | M5 | `pushed_elsewhere` always returns False | AC4 example "remote ahead of HEAD" |
 | M6 | `record` accepts any agent type, not only `code-reviewer` | AC5 example "another agent's verdict" |
 | M7 | `SHELL_QUOTING` removes nothing, so quoted words hide a PR command | AC4 example "`gh pr 'create'`" |
+| M8 | `tests/conftest.py`: the fixture runs migrations in the database the URL names, not the one it created | AC3 guard example (the stand-in gains an `alembic_version` table) |
+| M9 | `scripts/clean_test_dbs.py`: the pattern's underscores become `.`, as `_` behaves in `LIKE` | AC3 clean-up example (the sentinel `papyrxtestx<random>` is dropped) |
+
+Mutants run against the same PostgreSQL server as the real library, so M8 and M9 are chosen so they can't touch `papyr`. M9's loosened pattern still requires `test` or `guard` and 8 hex characters, so it can't match `papyr`. M8 names only the guard example, which doesn't use the session fixture, so the mutated fixture runs only in the nested session, whose URL names the stand-in.
 
 ### Review gate tests
 
@@ -174,6 +189,7 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
       return x
   ```
 - Adding an unused `import os` makes it exit non-zero, and its output contains ruff's `F401`.
+- Adding `subprocess.run("true", shell=True)` to a file in `tests/` makes it exit non-zero, and its output contains ruff's `S602`, so the S rules aren't switched off wholesale for tests.
 
 **AC2 — Services start healthy, on localhost only.**
 - `make up` exits 0. Straight after it, the services listed by `docker compose ps -a --format json` are exactly those named by `docker compose config --services`, and each shows `"Health": "healthy"`. A service that isn't running, or has no health check, fails this example.
@@ -184,10 +200,13 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 **AC3 — Migrations run on a real database, and tests never touch the real one.**
 - In the fixture's database, `SELECT extname FROM pg_extension WHERE extname = 'vector'` returns one row.
 - In a database of its own, downgrading to the base revision removes the extension, so the query returns no rows. Upgrading again restores it.
-- The guard is tested without ever pointing at `papyr`: the test creates a stand-in database `papyr_guard_<random>` holding a sentinel table, runs a test session with `PAPYR_TEST_DATABASE_URL` naming it, and checks the stand-in and its table are still there. It then drops the stand-in.
+- The guard is tested without ever pointing at `papyr`: the test creates a stand-in database `papyr_guard_<random>` holding a sentinel table, runs a test session with `PAPYR_TEST_DATABASE_URL` naming it, and checks that the session exits 0, that the stand-in and its sentinel table are still there, and that the stand-in holds no `alembic_version` table. It then drops the stand-in.
 - After a test session ends, the database it created no longer exists. The outer test runs the session as a subprocess whose test prints the result of `SELECT current_database()`. The outer test checks that the printed name matches `^papyr_test_[0-9a-f]{8}$` and that `pg_database` has no row with that name, so the example can't pass on an empty or wrong name, and a concurrent session's database doesn't affect it.
-- With one leftover `papyr_test_<random>` and one leftover `papyr_guard_<random>` database present, `make clean-test-dbs`, run from inside a test session, exits 0, drops both, and leaves `papyr` and the running session's own database in place.
+- With one leftover `papyr_test_<random>` database, one leftover `papyr_guard_<random>` database, and a sentinel database `papyrxtestx<8 random hex characters>` present, `make clean-test-dbs`, run from inside a test session, exits 0. It drops the two leftovers and leaves the sentinel and the running session's own database in place. The sentinel's name is outside the pattern but matches an unescaped `LIKE 'papyr_test_%'` and M9's loosened pattern, so the example doesn't depend on a `papyr` database existing. The test then drops the sentinel.
+- A `papyr_test_<random>` database with no connection, whose advisory lock another connection holds, is left in place by `make clean-test-dbs`, and the script's output names it as skipped.
+- During a test session, `pg_try_advisory_lock(hashtext(<the session's database name>))` on another connection returns false, so the fixture really holds the lock.
 - With PostgreSQL stopped, `make test` fails, and its output names `make up`. It doesn't pass by skipping.
+- With `PAPYR_TEST_DATABASE_URL` unset, `uv run pytest` fails, and its output names `.env`.
 
 **AC4 — The review gate decides correctly.** Each example runs the hook's `check` mode as described in "Review gate tests", and asserts the whole result: allowed (exit 0, no output) or denied (exit 0, a `deny` decision whose reason contains the quoted words).
 
@@ -215,11 +234,12 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 - After `record` runs for another agent's transcript with the same verdict (another agent's verdict), `check` denies it with "hasn't passed".
 
 **AC6 — Mutation testing catches what it should, and never touches the live tree.**
-- `make mutate` reports M1–M7 as killed and exits 0.
+- With services up, `make mutate` reports M1–M9 as killed and exits 0.
 - A mutant whose tests can't catch it (a mutation in a comment) is reported as survived, and the script exits non-zero.
 - A mutant whose text occurs twice, or not at all, is reported as broken, and the script exits non-zero.
 - A mutant naming a test path that doesn't exist is reported as broken, not killed.
 - A mutant whose named tests already fail unmutated is reported as broken, not killed.
+- A mutant whose baseline passes, but which makes the test module fail to import (pytest exits 2), is reported as broken, not killed.
 - A mutant in the test repository's `src/papyr` package, caught by a test that imports `papyr`, is reported as killed. The test repository's pytest configuration is copied from this repository's `pyproject.toml`, so the example fails if that file lacks `pythonpath = ["src"]`: the live `papyr` would be imported instead, and the mutant wouldn't be reported killed.
 - With `--timeout 5`, a mutant that makes its test start a child process that writes its PID to a file and sleeps for 60 seconds, then wait for it, is reported as broken. The baseline passes quickly, so only the mutated run hits the limit. The whole `mutate.py` run finishes in under 15 seconds, and afterwards no process with the recorded PID is alive, so killing only pytest and not its process group fails the example.
 - During a run, and after a run that `mutate.py` is stopped in with SIGINT or SIGKILL, every file in the live working tree is byte-for-byte what it was before, and `git status --porcelain` is unchanged.
@@ -234,7 +254,7 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 - `.gitignore` covers `.env`, `__pycache__/`, `.venv/`, `.mypy_cache/`, `.ruff_cache/`, `.pytest_cache/` and `*.pdf` anywhere: `git check-ignore -q some/folder/paper.pdf` exits 0.
 - `.env.example` holds placeholders only.
 - Staging a file that holds a fake GitHub token (`ghp_` followed by 36 random-looking letters and digits, so an entropy threshold doesn't skip it) makes the commit fail in pre-commit, and makes `make check` exit non-zero with gitleaks in the output.
-- `alembic.ini` has no `sqlalchemy.url` value, and `env.py` reads `PAPYR_DATABASE_URL`, which `.env.example` lists with a placeholder.
+- `alembic.ini` has no `sqlalchemy.url` value, and `env.py` reads `PAPYR_DATABASE_URL`. `.env.example` lists it and `PAPYR_TEST_DATABASE_URL` with placeholder passwords.
 - After `make up` and `make check`, `git status --porcelain` is empty.
 
 **AC10 — The developer guide gets someone from clone to green.** Following `docs/developer-guide.md` on a fresh clone (install the prerequisites, create `.env`, `make up`, `make check`) ends with `make check` exiting 0. The guide has the recipes "Add a migration", "Add a mutant" and "Change a prompt", plus a "Known issues" section.
@@ -258,28 +278,31 @@ Proposed by Claude while closing review findings, and not yet confirmed by the o
 2. **The fixture's guard is tested against a stand-in database** (`papyr_guard_<random>`), never against `papyr`, so a fixture bug can't drop the real library during the test that checks it.
 3. **AC3's nested test session prints `SELECT current_database()`,** and the outer test checks the name's pattern before checking the database is gone, so the example can't pass on an empty or wrong name.
 4. **The migration round-trip test uses a database of its own,** also named `papyr_test_*`.
-5. **`make clean-test-dbs` drops leftover `papyr_test_*` and `papyr_guard_*` databases, and is safe while tests run.** It never uses `DROP DATABASE ... WITH (FORCE)`, so PostgreSQL refuses to drop a database that has a connection; the script skips those, says so, and exits 0. The guide lists killed sessions under Known issues.
-6. **A session caught between creating its database and connecting to it can lose it to `make clean-test-dbs`.** That race is accepted: the session fails with PostgreSQL's "does not exist" error, and the guide lists it under Known issues.
-7. **The test fixture defaults to the compose service's maintenance database** when `PAPYR_TEST_DATABASE_URL` is unset.
-8. **Alembic reads `PAPYR_DATABASE_URL`;** `alembic.ini` holds no URL.
+5. **`make clean-test-dbs` drops leftover `papyr_test_*` and `papyr_guard_*` databases, and is safe while tests run.** It matches names exactly, with a regular expression in Python, not SQL `LIKE`. It skips any database whose advisory lock is held, and drops the rest with a plain `DROP DATABASE`, never `WITH (FORCE)`. It reports skipped databases and exits 0. The guide lists killed sessions under Known issues.
+6. **Every test that creates a database holds an advisory lock keyed on its name, from before `CREATE DATABASE` until after `DROP DATABASE`,** so a concurrent `make clean-test-dbs` can't drop it even when nothing is connected to it.
+7. **`PAPYR_TEST_DATABASE_URL` has no default in code;** the fixture fails with a message naming `.env` if it's unset.
+8. **The Makefile reads `.env` and exports it;** tools run directly use `uv run --env-file .env`. CI uses a fixed throwaway password for its service container, as a plain job environment value.
+9. **Alembic reads `PAPYR_DATABASE_URL`;** `alembic.ini` holds no URL.
 
 ### Mutation testing
 
-1. **Mutants run in a temporary copy of the repository,** never in the live tree, because the live `review_gate.py` guards every Bash call.
-2. **A mutant counts as killed only if pytest exits 1 after a passing baseline,** as survived if it exits 0, and as broken otherwise.
+1. **Mutants run in a temporary copy of the working tree,** tracked files plus untracked files git doesn't ignore, not of HEAD, and never in the live tree, because the live `review_gate.py` guards every Bash call.
+2. **A mutant counts as killed only if pytest exits 1 after a passing baseline,** as survived if it exits 0, and as broken otherwise. That includes exit 2, when the mutation breaks a test module's import: such a mutant fails `make mutate` until it is rewritten.
 3. **pytest in a mutant's copy imports the copy's `src`** (`pythonpath = ["src"]`), so mutants in `src/papyr` (such as milestone M4's budget guard) really run. The `src` example in AC6 uses a package named `papyr` and this repository's pytest configuration, so it fails if `pyproject.toml` lacks that setting.
-4. **`mutate.py` takes `--repo` and `--mutants`,** so its tests run it on a small repository they build.
+4. **`mutate.py` takes `--repo` and `--mutants`** (a JSON list in the same shape as the built-in list), so its tests run it on a small repository they build.
 5. **`mutate.py` takes `--timeout SECONDS` (default 300),** which covers the baseline run too and stops pytest's whole process group. A run that times out makes the mutant broken, not killed, unlike many mutation tools, so a hang fails `make mutate` until a test catches it. AC6's timeout example uses a sleeping child process, so it also checks that the whole process group is stopped.
 6. **A `mutate.py` run killed with SIGKILL may leave its temporary copy behind** in the system's temporary directory. It never touches the live tree.
 7. **A seventh mutant (M7)** for the quote-stripping that stops a quoted subcommand hiding a PR command.
+8. **Mutants M8 and M9 for the code that keeps tests away from the real library:** the fixture migrating the URL's database, and `clean_test_dbs`'s pattern behaving like `LIKE`. Both are chosen so they can't touch `papyr`, and `make mutate` needs `make up` first.
 
 ### Checks and CI
 
 1. **pre-commit runs ruff, mypy and gitleaks, but not pytest; `make check` runs pre-commit, then pytest.** Commits don't depend on the services being up.
 2. **The mypy hook runs in the project's locked environment** (`uv run mypy`).
 3. **ruff and mypy also cover `scripts` and `.claude/hooks`,** and `review_gate.py` stays standard-library only, because Claude Code runs it with the system `python3`.
-4. **CI runs gitleaks over every commit in the pull request,** because pre-commit's hook sees only staged changes and finds nothing in CI.
-5. **Every `*.pdf` in the repository is ignored,** until M2 decides where the library lives.
+4. **Ruff's S rules are relaxed only where the code needs it:** S101, S603 and S607 in `tests/`, and S603 and S607 in `scripts/` and `.claude/hooks/`. The hook's `# noqa: S603` comments are removed.
+5. **CI runs gitleaks over every commit in the pull request,** because pre-commit's hook sees only staged changes and finds nothing in CI.
+6. **Every `*.pdf` in the repository is ignored,** until M2 decides where the library lives.
 
 ### Services
 
