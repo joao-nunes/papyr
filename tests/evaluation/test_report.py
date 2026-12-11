@@ -545,6 +545,7 @@ def test_a_run_without_grades_reports_answer_metrics_as_not_graded(
     assert metric(data, "overall", "correctness") == "not graded"
     assert metric(data, "overall", "citation_precision") == "not graded"
     assert metric(data, "overall", "false_abstention") == 0.25
+    assert row(data, "all answers") == {"citation_precision": "not graded"}
 
 
 def test_a_grades_file_is_jsonl(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
