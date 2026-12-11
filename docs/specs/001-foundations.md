@@ -16,7 +16,7 @@ M0 adds no product behaviour: no ingestion, retrieval or answering.
 2. **Checks:** ruff (lint and format), mypy strict, gitleaks and pytest, run by `make check` and by CI on every pull request. pre-commit runs all of them except pytest before each commit.
 3. **Services:** one `compose.yaml` that starts PostgreSQL with pgvector, GROBID and Langfuse, each with a health check, every port bound to `127.0.0.1` only.
 4. **Database foundations:** a migration tool, a first migration that enables the `vector` extension, and a pytest fixture that gives tests a fresh, fully migrated PostgreSQL test database.
-5. **Mutation testing:** `scripts/mutate.py`, run by `make mutate`, with mutants for the review gate.
+5. **Mutation testing:** `scripts/mutate.py`, run by `make mutate`, with mutants for the review gate and for the code that keeps tests away from the real library.
 6. **Tests for the review gate** (`.claude/hooks/review_gate.py`), which has none today.
 7. **The reviewer and the spec self-check adapted to Papyr:** the old project's checks replaced by PROJECT.MD's six invariants, plus one phrase in CLAUDE.md (see Design).
 8. **`docs/developer-guide.md`:** setup, daily commands, the review-and-PR workflow, and the recipes CLAUDE.md links to, including "Change a prompt".
@@ -82,7 +82,7 @@ The owner's ruff rule set S flags pytest's `assert` (S101) and starting programs
 |---|---|
 | `make check` | `pre-commit run --all-files` (ruff check, ruff format check, mypy, gitleaks), then `pytest`; exits non-zero if any fails |
 | `make test` | `pytest` only |
-| `make mutate` | Runs every mutant; exits non-zero if any survives or is broken |
+| `make mutate` | Runs every mutant; exits non-zero if any survives or is broken. Needs `make up` first |
 | `make up` / `make down` | `docker compose up --wait` / `docker compose down` |
 | `make clean-test-dbs` | Drops every leftover `papyr_test_*` and `papyr_guard_*` database, for example after a killed test session. It skips any database still in use, so it is safe while tests run |
 
@@ -108,16 +108,21 @@ A session killed before its teardown (SIGKILL, or Ctrl-C twice) leaves its datab
 
 - considers only names matching `^papyr_(test|guard)_[0-9a-f]{8}$`, checked in Python rather than with SQL `LIKE`, where `_` is a wildcard;
 - skips any database whose advisory lock it can't take with `pg_try_advisory_lock`, because its creator is still running;
-- drops the rest with a plain `DROP DATABASE`, never `WITH (FORCE)`, as a second safeguard: PostgreSQL refuses to drop a database that has a connection;
-- prints each database it skips and still exits 0.
+- after taking a lock, checks `pg_database` again and skips the database if it has vanished in the meantime (its creator dropped it, or another clean-up run did);
+- drops the rest with a plain `DROP DATABASE IF EXISTS`, never `WITH (FORCE)`, as a second safeguard: PostgreSQL refuses to drop a database that has a connection;
+- prints each database it skips and still exits 0, so two overlapping runs, or a run racing a session's teardown, both succeed.
 
-**The advisory lock.** Every test that creates a database (the fixture, the round-trip test and the guard test) takes a session-level advisory lock keyed on the database's name (`pg_advisory_lock(hashtext(name))`), on its admin connection, before `CREATE DATABASE`. It holds the lock until after `DROP DATABASE`. So a database is never without its lock while its creator lives, even when nothing is connected to it: between Alembic's commands, or while the guard's nested session hasn't connected yet. A crashed creator's connection closes, and PostgreSQL releases its lock. A hash collision between two names can only make the script skip a database, never drop one in use. That makes `make clean-test-dbs` safe while any number of test sessions run.
+**The advisory lock.** Every test that creates a database (the fixture, the round-trip test and the guard test) takes a session-level advisory lock keyed on the database's name (`pg_advisory_lock(hashtext(name))`), on its admin connection, before `CREATE DATABASE`. It holds the lock until after `DROP DATABASE`. So a database is never without its lock while its creator lives, even when nothing is connected to it: between Alembic's commands, or while the guard's nested session hasn't connected yet. A crashed creator's connection closes, and PostgreSQL releases its lock. A hash collision between two names can only make the script skip a database, never drop one in use. That makes `make clean-test-dbs` safe while any number of test sessions run. AC3's clean-up example is the deliberate exception: its two leftovers and its sentinel are created without a lock, because they stand in for a killed session's leftovers (and M9 must be able to drop the sentinel). The lock-skip example holds its database's lock on a second connection.
 
 The migration round-trip test (AC3) creates and drops a database of its own, also named `papyr_test_<random>`, so a failure halfway through can't break the other tests' database.
 
 Alembic reads its URL from `PAPYR_DATABASE_URL` in `env.py` (the fixture passes its own database's URL). `alembic.ini` holds no `sqlalchemy.url`, so no credential is ever committed with the migrations.
 
 **Where the URLs and passwords come from.** The Makefile reads `.env` (`-include .env` and `export`), so every `make` target sees `PAPYR_DATABASE_URL`, `PAPYR_TEST_DATABASE_URL` and the compose passwords. Running a tool directly takes `uv run --env-file .env`, which the guide shows. No URL or password appears in code. In CI, the workflow sets a fixed throwaway password for its PostgreSQL service container, and the two URLs built from it, as plain job environment values. That container exists only for the job and is reachable only on the runner, so the value protects nothing. AC8's passing run shows gitleaks doesn't flag it.
+
+Because make reads `.env` as makefile syntax, while compose and uv read it as dotenv, values in `.env` are unquoted and contain no `$`: make would expand `$` and keep quotes, so the two would see different passwords. The guide generates every password with `openssl rand -hex 32`, which is also safe inside a database URL without encoding.
+
+**Nested test sessions** (AC3's guard and "no longer exists" examples) are started as `sys.executable -m pytest <path>`, with `PAPYR_TEST_DATABASE_URL` set in the subprocess's own environment, never through `make` or `uv run`: make's `-include .env` would override the URL with the one in `.env`, and the guard example would then test nothing. The session fixture is not `autouse`; only tests that ask for it use it.
 
 If PostgreSQL isn't reachable, the tests that need it fail with a message naming `make up`. They don't skip, because a skipped database test hides a broken migration.
 
@@ -189,7 +194,7 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
       return x
   ```
 - Adding an unused `import os` makes it exit non-zero, and its output contains ruff's `F401`.
-- Adding `subprocess.run("true", shell=True)` to a file in `tests/` makes it exit non-zero, and its output contains ruff's `S602`, so the S rules aren't switched off wholesale for tests.
+- Adding `import subprocess` and `subprocess.run("true", shell=True)` to a file in `tests/` makes it exit non-zero, and its output contains ruff's `S602`, so the S rules aren't switched off wholesale for tests.
 
 **AC2 — Services start healthy, on localhost only.**
 - `make up` exits 0. Straight after it, the services listed by `docker compose ps -a --format json` are exactly those named by `docker compose config --services`, and each shows `"Health": "healthy"`. A service that isn't running, or has no health check, fails this example.
@@ -200,7 +205,7 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 **AC3 — Migrations run on a real database, and tests never touch the real one.**
 - In the fixture's database, `SELECT extname FROM pg_extension WHERE extname = 'vector'` returns one row.
 - In a database of its own, downgrading to the base revision removes the extension, so the query returns no rows. Upgrading again restores it.
-- The guard is tested without ever pointing at `papyr`: the test creates a stand-in database `papyr_guard_<random>` holding a sentinel table, runs a test session with `PAPYR_TEST_DATABASE_URL` naming it, and checks that the session exits 0, that the stand-in and its sentinel table are still there, and that the stand-in holds no `alembic_version` table. It then drops the stand-in.
+- The guard is tested without ever pointing at `papyr`: the test creates a stand-in database `papyr_guard_<random>` holding a sentinel table, runs a test session with `PAPYR_TEST_DATABASE_URL` naming it, and checks that the session exits 0, that it printed the stand-in's name as the database its fixture's admin connection used, that the stand-in and its sentinel table are still there, and that the stand-in holds no `alembic_version` table. It then drops the stand-in.
 - After a test session ends, the database it created no longer exists. The outer test runs the session as a subprocess whose test prints the result of `SELECT current_database()`. The outer test checks that the printed name matches `^papyr_test_[0-9a-f]{8}$` and that `pg_database` has no row with that name, so the example can't pass on an empty or wrong name, and a concurrent session's database doesn't affect it.
 - With one leftover `papyr_test_<random>` database, one leftover `papyr_guard_<random>` database, and a sentinel database `papyrxtestx<8 random hex characters>` present, `make clean-test-dbs`, run from inside a test session, exits 0. It drops the two leftovers and leaves the sentinel and the running session's own database in place. The sentinel's name is outside the pattern but matches an unescaped `LIKE 'papyr_test_%'` and M9's loosened pattern, so the example doesn't depend on a `papyr` database existing. The test then drops the sentinel.
 - A `papyr_test_<random>` database with no connection, whose advisory lock another connection holds, is left in place by `make clean-test-dbs`, and the script's output names it as skipped.
@@ -252,7 +257,7 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 
 **AC9 — No secrets or local files get committed.**
 - `.gitignore` covers `.env`, `__pycache__/`, `.venv/`, `.mypy_cache/`, `.ruff_cache/`, `.pytest_cache/` and `*.pdf` anywhere: `git check-ignore -q some/folder/paper.pdf` exits 0.
-- `.env.example` holds placeholders only.
+- `.env.example` holds placeholders only, unquoted and without `$`.
 - Staging a file that holds a fake GitHub token (`ghp_` followed by 36 random-looking letters and digits, so an entropy threshold doesn't skip it) makes the commit fail in pre-commit, and makes `make check` exit non-zero with gitleaks in the output.
 - `alembic.ini` has no `sqlalchemy.url` value, and `env.py` reads `PAPYR_DATABASE_URL`. `.env.example` lists it and `PAPYR_TEST_DATABASE_URL` with placeholder passwords.
 - After `make up` and `make check`, `git status --porcelain` is empty.
@@ -278,11 +283,12 @@ Proposed by Claude while closing review findings, and not yet confirmed by the o
 2. **The fixture's guard is tested against a stand-in database** (`papyr_guard_<random>`), never against `papyr`, so a fixture bug can't drop the real library during the test that checks it.
 3. **AC3's nested test session prints `SELECT current_database()`,** and the outer test checks the name's pattern before checking the database is gone, so the example can't pass on an empty or wrong name.
 4. **The migration round-trip test uses a database of its own,** also named `papyr_test_*`.
-5. **`make clean-test-dbs` drops leftover `papyr_test_*` and `papyr_guard_*` databases, and is safe while tests run.** It matches names exactly, with a regular expression in Python, not SQL `LIKE`. It skips any database whose advisory lock is held, and drops the rest with a plain `DROP DATABASE`, never `WITH (FORCE)`. It reports skipped databases and exits 0. The guide lists killed sessions under Known issues.
-6. **Every test that creates a database holds an advisory lock keyed on its name, from before `CREATE DATABASE` until after `DROP DATABASE`,** so a concurrent `make clean-test-dbs` can't drop it even when nothing is connected to it.
+5. **`make clean-test-dbs` drops leftover `papyr_test_*` and `papyr_guard_*` databases, and is safe while tests run.** It matches names exactly, with a regular expression in Python, not SQL `LIKE`. It skips any database whose advisory lock is held, re-checks that a locked database still exists, and drops the rest with a plain `DROP DATABASE IF EXISTS`, never `WITH (FORCE)`. It reports skipped databases and exits 0, even when racing a teardown or another clean-up. The guide lists killed sessions under Known issues.
+6. **Every test that creates a database holds an advisory lock keyed on its name, from before `CREATE DATABASE` until after `DROP DATABASE`,** so a concurrent `make clean-test-dbs` can't drop it even when nothing is connected to it. The exception is AC3's clean-up example, whose leftovers and sentinel are deliberately unlocked.
 7. **`PAPYR_TEST_DATABASE_URL` has no default in code;** the fixture fails with a message naming `.env` if it's unset.
-8. **The Makefile reads `.env` and exports it;** tools run directly use `uv run --env-file .env`. CI uses a fixed throwaway password for its service container, as a plain job environment value.
-9. **Alembic reads `PAPYR_DATABASE_URL`;** `alembic.ini` holds no URL.
+8. **The Makefile reads `.env` and exports it;** tools run directly use `uv run --env-file .env`. Values in `.env` are unquoted and contain no `$`, and the guide generates passwords with `openssl rand -hex 32`. CI uses a fixed throwaway password for its service container, as a plain job environment value.
+9. **Nested test sessions run as `sys.executable -m pytest`,** with the URL in the subprocess's environment, never through `make`. The session fixture is not `autouse`. The guard example also checks that the nested session's admin connection used the stand-in.
+10. **Alembic reads `PAPYR_DATABASE_URL`;** `alembic.ini` holds no URL.
 
 ### Mutation testing
 
