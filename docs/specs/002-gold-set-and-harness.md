@@ -1,6 +1,6 @@
 # 002 — Gold set and evaluation harness (M1)
 
-Status: approved by the owner on 2026-12-11, with every open question answered as recommended. Amended on 2026-12-11 to add 25 summary questions (75 in all) and a `focus` field: the amendment's decisions are the owner's, and its open questions (A1–A3) await approval.
+Status: approved by the owner on 2026-12-11, with every open question answered as recommended. Amended on 2026-12-11 to add 50 summary questions (100 in all) and a `focus` field: the amendment's decisions are the owner's, and its open questions (A1–A5) await approval.
 
 Milestone: M1 in [PROJECT.MD](../../PROJECT.MD#milestones): "The gold set is written and checked. The harness computes every metric above from a run's saved output."
 
@@ -12,7 +12,7 @@ M1 builds no retrieval, no answering and no API client. It doesn't call the Anth
 
 ## Scope
 
-1. **The gold set:** 75 questions over 20–30 papers the owner picks (50 factual and 25 that summarise a paper's methodology, contributions, discussion or conclusions), each with an answer and the evidence that supports it, drafted by Claude and checked by the owner.
+1. **The gold set:** 100 questions over 20–30 papers the owner picks: 50 factual, and 50 that summarise and critically assess a paper's methodology, contributions, discussion or conclusions, each with an answer and the evidence that supports it, drafted by Claude and checked by the owner.
 2. **Its storage:** the committed part in `evals/gold/` (questions, answers, paper identities, pages), and the verbatim evidence quotes in a local file git ignores.
 3. **A validator** (`make gold-check`) for the gold set's format, and, where the PDFs and the local quotes are present, for every quote being on the page it names.
 4. **The run format:** what M3 and M4 save for each question, and the format of grade files.
@@ -32,14 +32,14 @@ M1 builds no retrieval, no answering and no API client. It doesn't call the Anth
 
 | Decision | Source |
 |---|---|
-| 75 questions over 20–30 papers (about 50 before the 2026-12-11 amendment); Claude drafts, the owner checks every one | PROJECT.MD, Quality |
+| 100 questions over 20–30 papers (about 50 before the 2026-12-11 amendment); Claude drafts, the owner checks every one | PROJECT.MD, Quality |
 | `dev` for tuning, a held-out split run once per measured change | PROJECT.MD, Quality; CLAUDE.md, Prompts |
 | Metrics: retrieval recall, citation precision, answer correctness, abstention, cost per answer, 95th-percentile latency | PROJECT.MD, Quality |
 | Evaluation runs are local commands; CI can't run them; they use the Batch API | PROJECT.MD, Quality and Budget |
 | No paper text committed; papers named by DOI or title | PROJECT.MD, Invariant 5 |
 | ~~Mix: 20 single-paper, 15 multi-paper, 7 multi-hop (tagged, not scored against a bar in v1), 8 unanswerable. Split: 30 `dev`, 20 held-out, stratified by type and spread across papers~~ Replaced by the next two rows | Owner, 2026-12-11 |
-| 75 questions. Focus `fact`: 20 single-paper, 15 multi-paper, 7 multi-hop (tagged, not scored against a bar in v1), 8 unanswerable. Focus `summary` (a paper's methodology, contributions, discussion or conclusions): 18 single-paper, 7 multi-paper | Owner, 2026-12-11, amendment |
-| Split: 45 `dev`, 30 held-out, stratified by type and focus and spread across papers. Reports show summary questions in their own rows, apart from the factual rows the bars apply to | Owner, 2026-12-11, amendment |
+| 100 questions. Focus `fact`: 20 single-paper, 15 multi-paper, 7 multi-hop (tagged, not scored against a bar in v1), 8 unanswerable. Focus `summary`: 50 questions that summarise a paper's methodology, contributions, discussion or conclusions, and are critical about the work. Their single/multi mix is open question A4 | Owner, 2026-12-11, amendment |
+| Split: 60 `dev`, 40 held-out (the 60/40 ratio the owner chose for 75 questions), stratified by type and focus and spread across papers. Reports show summary questions in their own rows, apart from the factual rows the bars apply to | Owner, 2026-12-11, amendment |
 | Committed: questions, answers, paper identities and pages. Local only, git-ignored: the verbatim evidence quotes | Owner, 2026-12-11 |
 | Claude Code sessions may read the gold-set PDFs, `evals/gold/evidence.local.jsonl` and `runs/` during M1–M4: to draft the gold set, and to debug retrieval and read reports. This sends their text to Anthropic outside Papyr's own pipeline; it is an explicit exception to Invariant 5, recorded there | Owner, 2026-12-11 |
 | The judge is decided in this spec and built in M4: Claude Sonnet 5.5 on the Batch API, accepted only if it agrees with the owner's grades often enough (see Judge) | Owner, 2026-12-11 |
@@ -81,8 +81,8 @@ evals/gold/heldout_log.jsonl     # committed: one line per held-out report
  "evidence": [{"id": "q001-e1", "paper": "p01", "page": 4}]}
 ```
 
-- `split` is `dev`, `heldout`, or `unassigned` while drafting (splits are assigned once all 75 are checked; see Drafting process); `type` is `single`, `multi`, `multihop` or `unanswerable`; `focus` is `fact` or `summary`; `status` is `draft` or `checked`.
-- `summary` asks for a summary of a paper's methodology, contributions, discussion or conclusions, or compares them across papers. Its `type` is `single` or `multi`; a `multihop` or `unanswerable` summary question is refused.
+- `split` is `dev`, `heldout`, or `unassigned` while drafting (splits are assigned once all 100 are checked; see Drafting process); `type` is `single`, `multi`, `multihop` or `unanswerable`; `focus` is `fact` or `summary`; `status` is `draft` or `checked`.
+- `summary` asks for a summary of a paper's methodology, contributions, discussion or conclusions, or compares them across papers. Some of them are **critical** (how many is open question A5): they ask what a paper's limitations are, whether its evidence supports its claims, whether its comparisons are fair, or what threatens the validity of its results. A critical answer rests only on evidence in the library: what the paper states, what its own tables or figures show (for example a baseline that beats the proposed model), or what another paper in the library reports. It never relies on knowledge from outside the library. Its `type` is `single` or `multi`; a `multihop` or `unanswerable` summary question is refused.
 - `single` has evidence from exactly one paper; `multi` from at least two papers; `multihop` at least two evidence items, from one paper or several (a chain can stay inside one paper); `unanswerable` none.
 - `answer` is a paraphrase, never a quote: for an unanswerable question it says what the library lacks.
 
@@ -114,7 +114,7 @@ It prints the mix by split, type and focus, the number of questions still `draft
 2. Claude reads them in Claude Code sessions and drafts questions in batches of about 10, each with an answer, evidence and quotes, written straight into the three files with `status: draft` and `split: unassigned`. Unanswerable questions are ones a researcher in the field would plausibly ask, whose answer Claude checked is in none of the papers.
 3. `make gold-check` passes for each batch before the owner sees it.
 4. The owner checks every question, edits it or drops it, and sets `status: checked`.
-5. Splits are assigned once all 75 are checked, stratified by type and focus and spread so that every paper with two or more questions has at least one in each split. The gold set is done when all 75 are checked and assigned, and the mix and splits match the decision table.
+5. Splits are assigned once all 100 are checked, stratified by type and focus and spread so that every paper with two or more questions has at least one in each split. The gold set is done when all 100 are checked and assigned, and the mix and splits match the decision table.
 
 ### Run format
 
@@ -162,7 +162,7 @@ The type rows and the overall row count `fact` questions only, so the bars keep 
 - **Answer correctness** (answerable questions): correct 1, partial 0.5, incorrect 0, abstained 0, averaged.
 - **Abstention:** on unanswerable questions, the share abstained (higher is better); on answerable ones, the share abstained (false abstention, lower is better).
 - **Cost per answer:** the mean of `cost_usd` (standard prices), plus the run's total `billed_usd`.
-- **Latency:** the 95th percentile of `latency_s`, by the nearest-rank method, from **standard-mode runs only**. A batch run reports it as "not measured". M4 measures latency with one standard-mode run of `dev` per generation model it considers (about $1.22 for Sonnet 5.5 over 45 `dev` questions, from PROJECT.MD's $0.027 per answer).
+- **Latency:** the 95th percentile of `latency_s`, by the nearest-rank method, from **standard-mode runs only**. A batch run reports it as "not measured". M4 measures latency with one standard-mode run of `dev` per generation model it considers (about $1.62 for Sonnet 5.5 over 60 `dev` questions, from PROJECT.MD's $0.027 per answer).
 
 Every metric is reported with its count (for example "17/20"), because a row of 20 questions moves a share by 5 points per question.
 
@@ -186,9 +186,9 @@ Claude Sonnet 5.5, through the Batch API, decided here and built in M4. It grade
 
 It is accepted only after calibration: the owner grades about 20 `dev` answers by hand, the judge grades the same ones, and the judge is used only if it agrees with the owner on at least 85% of correctness grades and 85% of citation grades (proposed; open question 8). Calibration repeats when the judge's prompt or model changes. The judge prompt follows CLAUDE.md's Prompts procedure in M4.
 
-Estimated cost, from PROJECT.MD's figures: grading a 75-question run with Sonnet 5.5 on the Batch API costs about $1.01 ($0.027 per grade at standard price, halved).
+Estimated cost, from PROJECT.MD's figures: grading a 100-question run with Sonnet 5.5 on the Batch API costs about $1.35 ($0.027 per grade at standard price, halved).
 
-Summary answers are graded against the gold answer's main points: `correct` covers them all with no wrong claim, `partial` covers some or adds a minor error, `incorrect` misses most or contradicts the paper (open question A3).
+Summary answers, critical ones included, are graded against the gold answer's main points: `correct` covers them all with no wrong claim, `partial` covers some or adds a minor error, `incorrect` misses most or contradicts the paper (open question A3).
 
 ### Measured-prompt check
 
@@ -247,7 +247,7 @@ These checks guard Invariant 5 or CLAUDE.md's held-out rule, so each gets a muta
 
 **AC6 — Measured prompts.** On a fixture tree with one `measured_prompt.json` whose hash matches its prompt file, the check passes. After one character of the prompt changes, it fails and names the file. After the prompt file is deleted, it fails and names the file.
 
-**AC7 — The gold set is written and checked.** `make gold-check`, run on the owner's machine with the PDFs and the local quotes, exits 0 and prints "quotes checked: N/N" for all N evidence items, and 75 questions, all `checked`: focus `fact` 20 single, 15 multi, 7 multihop and 8 unanswerable; focus `summary` 18 single and 7 multi; 45 `dev` and 30 `heldout`; and every combination of type and focus present in both splits.
+**AC7 — The gold set is written and checked.** `make gold-check`, run on the owner's machine with the PDFs and the local quotes, exits 0 and prints "quotes checked: N/N" for all N evidence items, and 100 questions, all `checked`: focus `fact` 20 single, 15 multi, 7 multihop and 8 unanswerable; focus `summary` 50, in the single/multi mix A4 settles, with as many critical ones as A5 settles; 60 `dev` and 40 `heldout`; and every combination of type and focus present in both splits.
 
 ### What isn't tested, and why
 
@@ -298,9 +298,13 @@ These checks guard Invariant 5 or CLAUDE.md's held-out rule, so each gets a muta
 
 A1. **Bars for summary questions.** Recommended: none in v1. Their rows are reported from the first M4 run, and bars are proposed to the owner once `dev` results show what is achievable, before any held-out run. The alternative is to set them now, for example correctness ≥ 0.60.
 
-A2. **How summary questions are drafted.** Recommended, as drafting guidance that the validator doesn't enforce: a `single` summary has 2–4 evidence items from different parts of its paper (contributions, method, discussion or conclusion); a `multi` summary has at least one item per paper; answers run 2–5 sentences and name the points a correct answer must cover. The 12-word overlap rule applies to them unchanged.
+A2. **How summary questions are drafted.** Recommended, as drafting guidance that the validator doesn't enforce: a `single` summary has 2–4 evidence items from different parts of its paper (contributions, method, discussion or conclusion); a `multi` summary has at least one item per paper; answers run 2–5 sentences and name the points a correct answer must cover. A critical question's evidence includes the passage that shows the weakness (a limitation the authors state, a table row, another paper's result). The 12-word overlap rule applies to them unchanged.
 
 A3. **Grading summaries.** Recommended: the three-level scale above, against the gold answer's main points, the same for the owner and the judge. Calibration (open question 8) then includes summary answers. The alternative is a points checklist per question, which grades more finely but costs more to write and to judge.
+
+A4. **The single/multi mix of the 50 summary questions.** Recommended: 36 single-paper and 14 multi-paper, the ratio the owner chose for 25 (18 and 7). Stratified, that gives 22 single and 8 multi in `dev`, 14 and 6 held-out, and leaves the `fact` counts at 30 `dev` and 20 held-out. The alternative is more multi-paper summaries (for example 30 and 20), which test comparison across papers more but give fewer single-paper summaries per paper.
+
+A5. **How many summary questions are critical.** Recommended: at least 25 of the 50, spread over single and multi, so the rest can test plain summarising (what a paper did and concluded) without judging it. The alternative is that every summary question also asks for at least one critical point, which tests critique more but never tests a neutral summary.
 
 ## Added during implementation
 
