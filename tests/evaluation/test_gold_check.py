@@ -23,6 +23,11 @@ VALID = [
     question("q002", "multi", evidence=[("p01", 1), ("p02", 3)]),
     question("q003", "multihop", "heldout", evidence=[("p01", 1), ("p01", 2)]),
     question("q004", "unanswerable", "unassigned", evidence=[], status="draft"),
+    question("q005", focus="summary", critical=True),
+    question("q006", "multi", "heldout", [("p01", 1), ("p02", 2)], focus="summary", critical=False),
+    question(
+        "q007", "multihop", "unassigned", [("p01", 1), ("p01", 2)], focus="summary", critical=True
+    ),
 ]
 
 
@@ -34,10 +39,13 @@ def test_a_valid_gold_set_passes_and_prints_its_mix(
     assert (code, out) == (
         0,
         [
-            "questions: 4, still draft: 1",
-            "dev: single 1, multi 1, multihop 0, unanswerable 0",
-            "heldout: single 0, multi 0, multihop 1, unanswerable 0",
-            "unassigned: single 0, multi 0, multihop 0, unanswerable 1",
+            "questions: 7, still draft: 1",
+            "dev fact: single 1, multi 1, multihop 0, unanswerable 0",
+            "dev summary: single 1, multi 0, multihop 0, critical 1",
+            "heldout fact: single 0, multi 0, multihop 1, unanswerable 0",
+            "heldout summary: single 0, multi 1, multihop 0, critical 0",
+            "unassigned fact: single 0, multi 0, multihop 0, unanswerable 1",
+            "unassigned summary: single 0, multi 0, multihop 1, critical 1",
             "quotes checked: not run (no evidence.local.jsonl)",
         ],
     )
@@ -68,6 +76,36 @@ def _without(line: dict[str, object], field: str) -> dict[str, object]:
             "questions.jsonl:1: type must be one of single, multi, multihop, unanswerable, "
             "not 'yesno'",
             id="unknown type",
+        ),
+        pytest.param(
+            [_without(question("q001"), "focus")],
+            "questions.jsonl:1: missing field 'focus'",
+            id="missing focus",
+        ),
+        pytest.param(
+            [question("q001", focus="overview")],
+            "questions.jsonl:1: focus must be one of fact, summary, not 'overview'",
+            id="unknown focus",
+        ),
+        pytest.param(
+            [question("q001", "unanswerable", evidence=[], focus="summary", critical=False)],
+            "questions.jsonl:1: a summary question can't be unanswerable",
+            id="unanswerable summary",
+        ),
+        pytest.param(
+            [question("q001", focus="summary")],
+            "questions.jsonl:1: missing field 'critical'",
+            id="summary without critical",
+        ),
+        pytest.param(
+            [question("q001", focus="summary", critical="yes")],
+            "questions.jsonl:1: critical must be true or false, not 'yes'",
+            id="critical not a boolean",
+        ),
+        pytest.param(
+            [question("q001", critical=True)],
+            "questions.jsonl:1: unknown field 'critical'",
+            id="critical on a fact question",
         ),
         pytest.param(
             [question("q001", notes="todo")],

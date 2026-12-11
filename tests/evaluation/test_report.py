@@ -212,6 +212,92 @@ def test_answer_metrics_exclude_multihop_from_the_overall_row(
     assert not (tmp_path / "gold" / "heldout_log.jsonl").exists()  # a dev run isn't logged
 
 
+def ratio_of(numerator: float, denominator: int) -> dict[str, object]:
+    return {
+        "value": pytest.approx(numerator / denominator),
+        "numerator": numerator,
+        "denominator": denominator,
+    }
+
+
+def summary(qid: str, kind: str = "single", critical: bool = True) -> dict[str, object]:
+    evidence = {"multi": [("p01", 1), ("p02", 1)], "multihop": [("p01", 1), ("p01", 2)]}
+    return question(
+        qid, kind, evidence=evidence.get(kind, [("p01", 1)]), focus="summary", critical=critical
+    )
+
+
+def test_summaries_have_their_own_rows_and_stay_out_of_the_factual_ones(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_gold(
+        tmp_path,
+        [P1, P2],
+        [
+            question("f1"),
+            question("f2"),
+            summary("s1"),
+            summary("s2", critical=False),
+            summary("sm", "multi"),
+            summary("sh", "multihop"),
+        ],
+    )
+    answers = [
+        answer_line("f1", citations=[cite(0)], cost_usd=0.01),
+        answer_line("f2", citations=[cite(0)], cost_usd=0.01),
+        answer_line("s1", citations=[cite(0)], cost_usd=0.03),
+        answer_line("s2", citations=[cite(0)], cost_usd=0.03),
+        answer_line("sm", cost_usd=0.03),
+        answer_line("sh", cost_usd=0.03),
+    ]
+    grades = [
+        grade("f1", "correct", [True]),
+        grade("f2", "incorrect", [False]),
+        grade("s1", "correct", [True]),
+        grade("s2", "correct", [True]),
+        grade("sm", "partial"),
+        grade("sh", "incorrect"),
+    ]
+    run = write_run(tmp_path, answers, grades={"owner": grades})
+    code, _, data = report(tmp_path, capsys, run)
+    assert code == 0
+    for name in ("single", "overall"):
+        assert row(data, name)["correctness"] == ratio_of(1, 2)
+        assert row(data, name)["citation_precision"] == ratio_of(1, 2)
+    assert row(data, "multi") == {"citation_precision": "none"}
+    assert row(data, "multihop") == {"citation_precision": "none"}
+    assert row(data, "summary single")["correctness"] == ratio_of(2, 2)
+    assert row(data, "summary multi")["correctness"] == ratio_of(0.5, 1)
+    assert row(data, "summary multihop")["correctness"] == ratio_of(0, 1)
+    assert row(data, "summary")["correctness"] == ratio_of(2.5, 3)
+    assert row(data, "summary critical")["correctness"] == ratio_of(1.5, 2)
+    assert row(data, "all answers") == {"citation_precision": ratio_of(3, 4)}
+    cost = data["cost"]
+    assert isinstance(cost, dict)
+    assert cost["per_answer_usd"] == pytest.approx(0.14 / 6)
+
+
+def test_summaries_stay_out_of_the_factual_recall_and_abstention(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_gold(
+        tmp_path,
+        [P1, P2],
+        [question("f1"), summary("s1", critical=False)],
+        {"f1-e1": QUOTE_1, "s1-e1": QUOTE_2},
+    )
+    answers = [
+        answer_line("f1", retrieved=[passage(1, SHA1, QUOTE_1)]),
+        answer_line("s1", retrieved=filler(range(1, 11)), answer=None, abstained=True),
+    ]
+    code, _, data = report(tmp_path, capsys, write_run(tmp_path, answers))
+    assert code == 0
+    assert row(data, "single")["recall@10"] == ratio_of(1, 1)
+    assert row(data, "overall")["false_abstention"] == ratio_of(0, 1)
+    assert row(data, "summary single")["recall@10"] == ratio_of(0, 1)
+    assert row(data, "summary single")["false_abstention"] == ratio_of(1, 1)
+
+
 @pytest.mark.parametrize(
     ("api_mode", "expected"),
     [("standard", {"value": 19.0, "count": 20}), ("batch", "not measured")],
@@ -459,6 +545,7 @@ def test_a_run_without_grades_reports_answer_metrics_as_not_graded(
     assert metric(data, "overall", "correctness") == "not graded"
     assert metric(data, "overall", "citation_precision") == "not graded"
     assert metric(data, "overall", "false_abstention") == 0.25
+    assert row(data, "all answers") == {"citation_precision": "not graded"}
 
 
 def test_a_grades_file_is_jsonl(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

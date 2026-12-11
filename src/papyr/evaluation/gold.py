@@ -21,6 +21,8 @@ from papyr.evaluation.text import contains, longest_common_run, words
 SPLITS = ("dev", "heldout", "unassigned")
 TYPES = ("single", "multi", "multihop", "unanswerable")
 ANSWERABLE = ("single", "multi", "multihop")
+FOCUSES = ("fact", "summary")
+SUMMARY_TYPES = ("single", "multi", "multihop")
 OVERLAP_LIMIT = 12  # words a committed question or answer may not share with a quote
 
 QUOTES_FILE = "evidence.local.jsonl"
@@ -38,11 +40,13 @@ QUESTION_FIELDS = (
     Field("id", "str"),
     Field("split", "str", SPLITS),
     Field("type", "str", TYPES),
+    Field("focus", "str", FOCUSES),
     Field("status", "str", ("draft", "checked")),
     Field("question", "str"),
     Field("answer", "str"),
     Field("evidence", "list"),
 )
+SUMMARY_FIELDS = (*QUESTION_FIELDS, Field("critical", "bool"))  # critical: summaries only
 EVIDENCE_FIELDS = (Field("id", "str"), Field("paper", "str"), Field("page", "int"))
 QUOTE_FIELDS = (Field("id", "str"), Field("quote", "str"))
 
@@ -67,6 +71,8 @@ class Question:
     id: str
     split: str
     type: str
+    focus: str
+    critical: bool
     status: str
     question: str
     answer: str
@@ -141,7 +147,8 @@ def _has_quote(where: str, record: JsonObject, problems: Problems) -> bool:
 
 def _question(where: str, record: JsonObject, problems: Problems) -> Question | None:
     valid = not _has_quote(where, record, problems)
-    valid = check(record, QUESTION_FIELDS, where, problems, ignored=QUOTE) and valid
+    fields = SUMMARY_FIELDS if record.get("focus") == "summary" else QUESTION_FIELDS
+    valid = check(record, fields, where, problems, ignored=QUOTE) and valid
     evidence: list[Evidence] = []
     raw = record.get("evidence")
     for number, item in enumerate(raw if isinstance(raw, list) else [], 1):
@@ -162,6 +169,8 @@ def _question(where: str, record: JsonObject, problems: Problems) -> Question | 
         text(record, "id"),
         text(record, "split"),
         text(record, "type"),
+        text(record, "focus"),
+        record.get("critical") is True,
         text(record, "status"),
         text(record, "question"),
         text(record, "answer"),
@@ -170,6 +179,9 @@ def _question(where: str, record: JsonObject, problems: Problems) -> Question | 
 
 
 def _check_type_rule(question: Question, problems: Problems) -> None:
+    if question.focus == "summary" and question.type not in SUMMARY_TYPES:
+        problems.add(question.where, f"a summary question can't be {question.type}")
+        return
     papers = len({item.paper for item in question.evidence})
     items = len(question.evidence)
     match question.type:
@@ -277,11 +289,14 @@ def _check_pages(
 
 
 def mix(gold: GoldSet) -> list[str]:
-    """The summary lines: question count, drafts, and the mix by split and type."""
+    """The summary lines: question count, drafts, and the mix by split, focus and type."""
     drafts = sum(question.status == "draft" for question in gold.questions)
-    counts = Counter((question.split, question.type) for question in gold.questions)
+    counts = Counter((q.split, q.focus, q.type) for q in gold.questions)
+    critical = Counter(q.split for q in gold.questions if q.critical)
     lines = [f"questions: {len(gold.questions)}, still draft: {drafts}"]
     for split in SPLITS:
-        per_type = ", ".join(f"{kind} {counts[split, kind]}" for kind in TYPES)
-        lines.append(f"{split}: {per_type}")
+        facts = ", ".join(f"{kind} {counts[split, 'fact', kind]}" for kind in TYPES)
+        summaries = ", ".join(f"{kind} {counts[split, 'summary', kind]}" for kind in SUMMARY_TYPES)
+        lines.append(f"{split} fact: {facts}")
+        lines.append(f"{split} summary: {summaries}, critical {critical[split]}")
     return lines
