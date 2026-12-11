@@ -259,7 +259,7 @@ M12–M19 guard Invariant 5 or CLAUDE.md's held-out rule; M20 guards the separat
 
 **Resolved:** the owner answered all nine as recommended on 2026-12-11, so the design and the acceptance criteria stand as written, except where the 2026-12-11 amendment changes them; the amendment's own open questions are A1–A4 below. The questions are kept below as the record of what was decided and why.
 
-1. **The bars,** per split, with the counts they mean (dev has 12 single, 9 multi, 5 unanswerable `fact` questions; held-out 8, 6 and 3; the amendment leaves these counts unchanged, because the bars apply to `fact` rows only). Proposed, to be revised once in M3/M4 if the first measurements show them clearly wrong, and only with the owner's approval:
+1. **The bars,** per split, with the counts they mean (dev has 12 single, 9 multi, 5 unanswerable `fact` questions; held-out 8, 6 and 3; the amendment leaves these counts unchanged, because the per-type bars apply to `fact` rows only; citation precision, cost and latency cover every answer). Proposed, to be revised once in M3/M4 if the first measurements show them clearly wrong, and only with the owner's approval:
 
    | Metric | Bar | dev means | held-out means |
    |---|---|---|---|
