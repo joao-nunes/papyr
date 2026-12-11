@@ -97,14 +97,14 @@ The reviewer checks every change against these.
 
 | Bucket | Limit | What it covers |
 |---|---|---|
-| `dev` | $20 | Papyr's own API calls during development: evaluation runs, grading and experiments |
+| `dev` | $35 | Papyr's own API calls during development: evaluation runs, grading and experiments |
 | `use` | $10 | Answering real questions |
 
 Work done in Claude Code sessions is billed to the owner's Claude Code plan and isn't counted here.
 
 The guards:
 
-- $30 of prepaid credits in the Claude Console, with auto-reload off. This is the outer hard limit.
+- $50 of prepaid credits in the Claude Console, with auto-reload off. This is the outer hard limit: it covers both buckets ($45) with $5 of margin, and holds even if the ledger's guard fails.
 - A cost ledger in PostgreSQL. The LLM client refuses a call once its bucket is used up.
 - Evaluation runs use the Batch API, at half price.
 - Every call caps output length and runs at a low effort setting, raised only where the gold set shows it helps.
@@ -116,7 +116,7 @@ Estimated from the 2026-12-10 prices, with about 6k tokens in and 1.5k out per a
 
 Every shipped prompt and retrieval change is measured.
 
-- **Gold set:** the owner picks 20–30 papers from the field. Claude drafts 100 questions, each with its answer and the passages that support it, mixing single-paper, multi-paper and (for later) multi-hop questions, factual questions and summaries of a paper's methodology, contributions, discussion and conclusions, at least half of them critical of the work. The owner checks every one.
+- **Gold set:** the owner picks 20–30 papers from the field. Claude drafts 100 questions, each with its answer and the passages that support it, mixing single-paper, multi-paper and (for later) multi-hop questions, factual questions and summaries of a paper's methodology, contributions, discussion and conclusions; at least 25 of the 50 summaries are critical of the work. The owner checks every one.
 - **Splits:** `dev` for tuning and a held-out split run once per measured change. The exact sizes are set in the gold-set spec.
 - **Metrics:** retrieval recall (are the supporting passages retrieved?), citation precision (does each cited passage support its claim?), answer correctness, abstention (does Papyr decline when the library has no answer?), cost per answer, and 95th-percentile latency. The bars are set in the gold-set spec.
 - Evaluation runs are local commands. CI can't run them, because the PDFs aren't in the repository.
@@ -165,3 +165,4 @@ These are decided in the spec that needs them, not here:
 | 2026-12-11 | PyMuPDF (AGPL-3.0, or a commercial licence) is used, from M1. Papyr can't be distributed under a licence incompatible with the AGPL unless PyMuPDF is replaced or licensed commercially. |
 | 2026-12-11 | Gold set: 50 questions (20 single, 15 multi, 7 multi-hop, 8 unanswerable), 30 `dev` / 20 held-out; evidence quotes stay local; Claude Code may read the gold-set papers, quotes and runs during M1–M4; the judge is Sonnet 5.5, decided in spec 002 and built in M4. |
 | 2026-12-11 | Gold set grows to 100 questions: 50 summary questions on methodology, contributions, discussion and conclusions (32 single-paper, 12 multi-paper, 6 multi-hop), at least 25 of them critical of the work; tagged `focus: summary` and `critical`, and reported in their own rows. Split 60 `dev` / 40 held-out (spec 002, amendment). |
+| 2026-12-11 | Budget raised to $35 `dev` (from $20) and $10 `use`, behind $50 of prepaid credits (from $30), because the 100-question gold set roughly doubles the cost of each evaluation run. Estimated `dev` spend: about $15 with Haiku answering to about $23 with Sonnet, before longer summary answers, paid embeddings or reruns. The owner set $50 as the ceiling. |

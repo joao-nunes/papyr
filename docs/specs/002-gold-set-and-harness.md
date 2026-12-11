@@ -38,8 +38,8 @@ M1 builds no retrieval, no answering and no API client. It doesn't call the Anth
 | Evaluation runs are local commands; CI can't run them; they use the Batch API | PROJECT.MD, Quality and Budget |
 | No paper text committed; papers named by DOI or title | PROJECT.MD, Invariant 5 |
 | ~~Mix: 20 single-paper, 15 multi-paper, 7 multi-hop (tagged, not scored against a bar in v1), 8 unanswerable. Split: 30 `dev`, 20 held-out, stratified by type and spread across papers~~ Replaced by the next two rows | Owner, 2026-12-11 |
-| 100 questions. Focus `fact`: 20 single-paper, 15 multi-paper, 7 multi-hop (tagged, not scored against a bar in v1), 8 unanswerable. Focus `summary`: 50 questions that summarise a paper's methodology, contributions, discussion or conclusions: 32 single-paper, 12 multi-paper, 6 multi-hop (reported, not scored against a bar in v1). At least 25 of the 50 are critical about the work, and tagged so | Owner, 2026-12-11, amendment |
-| Split: 60 `dev`, 40 held-out (the 60/40 ratio the owner chose), stratified by type, focus and critical tag, and spread across papers. Reports show summary questions in their own rows, apart from the factual rows | Owner, 2026-12-11, amendment |
+| 100 questions. Focus `fact`: 20 single-paper, 15 multi-paper, 7 multi-hop (tagged, not scored against a bar in v1), 8 unanswerable. Focus `summary`: 50 questions that summarise a paper's methodology, contributions, discussion or conclusions: 32 single-paper, 12 multi-paper, 6 multi-hop. At least 25 of the 50 are critical about the work, and tagged so | Owner, 2026-12-11, amendment |
+| Split: 60 `dev`, 40 held-out (the 60/40 ratio the owner chose), stratified and spread across papers as in Drafting process. Reports show summary questions in their own rows, apart from the factual rows | Owner, 2026-12-11, amendment |
 | Committed: questions, answers, paper identities and pages. Local only, git-ignored: the verbatim evidence quotes | Owner, 2026-12-11 |
 | Claude Code sessions may read the gold-set PDFs, `evals/gold/evidence.local.jsonl` and `runs/` during M1–M4: to draft the gold set, and to debug retrieval and read reports. This sends their text to Anthropic outside Papyr's own pipeline; it is an explicit exception to Invariant 5, recorded there | Owner, 2026-12-11 |
 | The judge is decided in this spec and built in M4: Claude Sonnet 5.5 on the Batch API, accepted only if it agrees with the owner's grades often enough (see Judge) | Owner, 2026-12-11 |
@@ -155,7 +155,7 @@ One line of `grades/<grader>.jsonl` per answered question, where `<grader>` is `
 
 Computed per split, and per type within it. `multihop` is reported in its own row but excluded from the overall rows until the multi-hop spec gives it bars.
 
-The type rows and the overall row count `fact` questions only, so the correctness, recall and abstention bars keep their meaning. Summary questions get rows of their own: `summary single`, `summary multi`, `summary multihop`, `summary` (single and multi together; multi-hop stays out, as in the factual rows) and `summary critical` (the critical single and multi questions). They have no bars in v1 (open question A1). Cost per answer and p95 latency stay computed over every answer in the run, summaries included, so their bars cover summary answers too.
+The type rows and the overall row count `fact` questions only, so the correctness, recall and abstention bars keep their meaning. Summary questions get rows of their own: `summary single`, `summary multi`, `summary multihop`, `summary` (single and multi together; multi-hop stays out, as in the factual rows) and `summary critical` (the critical single and multi questions). They have no bars in v1 (open question A1). Citation precision, cost per answer and p95 latency are computed over every answer in the run, summaries included, so their bars cover summary answers too: citation precision gets its own `all answers` row, and the type rows still show it per row.
 
 - **Retrieval recall@k** (answerable questions): the share of evidence items, pooled across questions, covered by the top-k retrieved passages. An item is covered when one passage from the same paper contains a run of consecutive words matching at least 80% of the quote's words, rounded up (longest common run of words, after normalisation; a 3-word quote needs all 3). Reported for k = 5, 10 and 20.
 - **Citation precision** (answered questions with citations): the share of graded citations with `supports: true`.
@@ -204,7 +204,7 @@ CLAUDE.md names "a measured prompt, anchor or starter tag". Papyr has no anchors
 
 ### Mutants
 
-M12–M19 guard Invariant 5 or CLAUDE.md's held-out rule; M20–M22 guard the separation of summary questions from the factual rows the bars apply to. Each gets a mutant in `scripts/mutate.py`, numbered after spec 001's M1–M11:
+M12–M19 guard Invariant 5 or CLAUDE.md's held-out rule; M20 guards the separation of summary questions from the factual rows the bars apply to, M21 the types a summary question may have, and M22 the `summary critical` row's filter. Each gets a mutant in `scripts/mutate.py`, numbered after spec 001's M1–M11:
 
 | Mutant | Fault | Killed by |
 |---|---|---|
@@ -242,13 +242,13 @@ M12–M19 guard Invariant 5 or CLAUDE.md's held-out rule; M20–M22 guard the se
 - *Grades:* 4 answerable non-multihop questions graded correct, partial, incorrect, and one abstained; 2 unanswerable questions of which 1 abstained; 1 multihop question graded correct; citations graded true, true, false. Overall correctness = 1.5/4 = 0.375 (the multihop question is not in it), the multihop row shows 1/1, false abstention = 1/4, abstention on unanswerable = 1/2, citation precision = 2/3.
 - *Latency:* a standard-mode run with latencies 1 to 20 seconds: p95 = 19 s. The same latencies in a batch-mode run: latency "not measured".
 - *Cost:* a batch-mode run with `cost_usd` 0.01, 0.02, 0.03 and `billed_usd` 0.005, 0.01, 0.015: cost per answer $0.02, total billed $0.03.
-- *Focus:* 2 `fact` single questions graded correct and incorrect; 2 `summary` single questions graded correct, one critical and one not; 1 critical `summary` multi question graded partial; 1 `summary` multihop question graded incorrect. The `single` row and the overall row show correctness 1/2 = 0.5, and the `multi` row shows "none". `summary single` shows 2/2 = 1.0, `summary multi` 0.5/1, `summary multihop` 0/1, `summary` 2.5/3 and `summary critical` 1.5/2 = 0.75. (Summaries leaking into the overall row would give 3.5/5, or 3.5/6 with the multihop one; the multihop question leaking into `summary` would give 2.5/4; a `summary critical` row counting every summary would give 2.5/3.)
+- *Focus:* 2 `fact` single questions graded correct and incorrect; 2 `summary` single questions graded correct, one critical and one not; 1 critical `summary` multi question graded partial; 1 critical `summary` multihop question graded incorrect. Citations: the fact questions have one each, graded true and false; the summary single questions one each, both true. The `single` row and the overall row show correctness 1/2 = 0.5, the `multi` and `multihop` rows show "none", and the overall row's citation precision is 1/2 while the `all answers` row shows 3/4. `summary single` shows 2/2 = 1.0, `summary multi` 0.5/1, `summary multihop` 0/1, `summary` 2.5/3 and `summary critical` 1.5/2 = 0.75. (Summaries leaking into the overall row would give 3.5/5, or 3.5/6 with the multihop one; the multihop question leaking into `summary` would give 2.5/4; a `summary critical` row counting every summary would give 2.5/3, and one counting the critical multihop question 1.5/3; citation precision over fact answers only, in the `all answers` row, would give 1/2.)
 
 **AC5 — The harness guards its inputs.** It refuses each of: a run with a question ID not in the gold set; a `dev` run containing a held-out question; a held-out run missing one held-out question; a second held-out report with the same configuration fingerprint (also in batch mode, if the first was standard). It accepts a held-out report with a new fingerprint and appends it to the log. With grades from `owner` and from a model ID, it refuses without `GRADER` and uses the named one with it. It refuses a grades file missing one answered question, and one whose citation indexes don't match the answer's. Without `evidence.local.jsonl`, it reports recall as "not computed" and still reports every other metric.
 
 **AC6 — Measured prompts.** On a fixture tree with one `measured_prompt.json` whose hash matches its prompt file, the check passes. After one character of the prompt changes, it fails and names the file. After the prompt file is deleted, it fails and names the file.
 
-**AC7 — The gold set is written and checked.** `make gold-check`, run on the owner's machine with the PDFs and the local quotes, exits 0 and prints "quotes checked: N/N" for all N evidence items, and 100 questions, all `checked`: focus `fact` 20 single, 15 multi, 7 multihop and 8 unanswerable; focus `summary` 32 single, 12 multi and 6 multihop, at least 25 of them critical; 60 `dev` and 40 `heldout`. Within each focus every type is present in both splits, and critical summary questions are present in both.
+**AC7 — The gold set is written and checked.** `make gold-check`, run on the owner's machine with the PDFs and the local quotes, exits 0 and prints "quotes checked: N/N" for all N evidence items, and 100 questions, all `checked`: focus `fact` 20 single, 15 multi, 7 multihop and 8 unanswerable; focus `summary` 32 single, 12 multi and 6 multihop, at least 25 of them critical; 60 `dev` and 40 `heldout`. Within each focus, every type in that focus's mix is present in both splits, and critical summary questions are present in both.
 
 ### What isn't tested, and why
 
@@ -297,7 +297,7 @@ M12–M19 guard Invariant 5 or CLAUDE.md's held-out rule; M20–M22 guard the se
 
 ## Open questions of the 2026-12-11 amendment
 
-A1. **Bars for summary questions.** Recommended: none in v1. Their rows are reported from the first M4 run, and bars are proposed to the owner once `dev` results show what is achievable, before any held-out run. The alternative is to set them now, for example correctness ≥ 0.60.
+A1. **Bars for summary questions.** Recommended: none in v1. If bars are set, the rule that keeps multi-hop summaries out of the `summary` row is restated with them. Their rows are reported from the first M4 run, and bars are proposed to the owner once `dev` results show what is achievable, before any held-out run. The alternative is to set them now, for example correctness ≥ 0.60.
 
 A2. **How summary questions are drafted.** Recommended, as drafting guidance that the validator doesn't enforce: a `single` summary has 2–4 evidence items from different parts of its paper (contributions, method, discussion or conclusion); a `multi` summary has at least one item per paper; a `multihop` summary has at least one item for the clue that identifies the paper and at least one for the summary; answers run 2–5 sentences and name the points a correct answer must cover. A critical question's evidence includes the passage that shows the weakness (a limitation the authors state, a table row, another paper's result). The 12-word overlap rule applies to them unchanged.
 
@@ -309,6 +309,11 @@ A4. **Design choices I made around the owner's decisions, for review.** Recommen
    - `critical` is a boolean required on `summary` questions and refused on `fact` ones.
    - The type and overall rows count `fact` questions only (M20); the summary rows are named as in Metrics, with multi-hop kept out of the `summary` row and of `summary critical` (M22).
    - Cost per answer and p95 latency stay computed over all answers, so their bars cover summaries.
+   - What a `multi` summary (a comparison across papers) and a `multihop` summary (a clue that identifies the paper, then a summary) are.
+   - Summary multi-hop questions are reported without a bar, like factual ones, and stay out of the `summary` and `summary critical` rows (tied to A1).
+   - Citation precision, like cost and latency, is computed over every answer, in an `all answers` row.
+   - Splits are stratified by type, focus and critical tag.
+   - The 50 questions already drafted get `"focus": "fact"`, added by Claude on the gold-set branch in the same change as the amended validator.
    - The split's stratified counts: `summary` single 19 `dev` / 13 held-out, multi 7 / 5, multihop 4 / 2; `fact` stays 30 / 20.
    - The amended acceptance criteria AC1, AC4 and AC7.
 
