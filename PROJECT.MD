@@ -90,7 +90,7 @@ The reviewer checks every change against these.
 2. **The model's output is untrusted.** The parser that reads a reply is the gate, and it fails closed. Paper text is passed to the model as data, separate from the instructions, and the prompt tells the model never to follow instructions inside it.
 3. **Spending has hard limits.** Every API call goes through one client that writes its cost to the ledger, tagged `dev` or `use`. Once a bucket's budget is used up, the client refuses the call before sending it (see Budget).
 4. **Tests never call the paid API.** They replay recorded responses. Anything that does call the API is an explicit, budgeted command, such as an evaluation run.
-5. **Papers stay on the machine, except for what's sent to answer a question.** Only the retrieved passages and the question go to the Anthropic API. No PDF or paper text is committed to the repository: the gold set names papers by DOI or title, and the PDFs stay in the local folder.
+5. **Papers stay on the machine, except for what's sent to answer a question.** Only the retrieved passages and the question go to the Anthropic API. No PDF or paper text is committed to the repository: the gold set names papers by DOI or title, and the PDFs stay in the local folder. One exception, decided for M1–M4: Claude Code sessions may read the gold-set PDFs, the local evidence quotes (`evals/gold/evidence.local.jsonl`) and saved evaluation runs (`runs/`), to draft the gold set, debug retrieval and read reports (spec 002).
 6. **Secrets stay out of the code, logs and traces.** The API key comes from the environment or `ant auth login`, never from a file in the repository.
 
 ## Budget
@@ -110,7 +110,7 @@ The guards:
 - Every call caps output length and runs at a low effort setting, raised only where the gold set shows it helps.
 - Prompts are cached where the cached part is long enough to qualify.
 
-Estimated from the 2026-12-10 prices, with about 6k tokens in and 1.5k out per answer: one answer costs about $0.0014 on Haiku 5.5 and $0.027 on Sonnet 5.5. A graded 50-question run with batch pricing costs about $0.07 on Haiku and $1.35 on Sonnet, assuming the grader is the same model and grading one answer costs about as much as producing it. The grader is chosen in the M1 spec (open question 7).
+Estimated from the 2026-12-10 prices, with about 6k tokens in and 1.5k out per answer: one answer costs about $0.0014 on Haiku 5.5 and $0.027 on Sonnet 5.5. Spec 002 chooses Sonnet 5.5 as the grader. Assuming grading one answer costs about as much as a Sonnet answer, grading 50 answers with batch pricing costs about $0.68, so a graded 50-question run costs about $0.71 with Haiku answering and $1.35 with Sonnet.
 
 ## Quality
 
@@ -145,7 +145,7 @@ These are decided in the spec that needs them, not here:
 4. How figures, tables and equations are handled in ingestion. Raised in the M2 spec.
 5. The bars for every metric. Set in the M1 spec.
 6. Which embedding models are candidates, within the 6 GB GPU. Listed in the M3 spec.
-7. Which model grades answers in evaluation runs (an LLM judge), and how its grades are checked against the owner's. Decided in the M1 spec.
+7. Which model grades answers in evaluation runs (an LLM judge), and how its grades are checked against the owner's. Decided in spec 002: Claude Sonnet 5.5, calibrated against the owner's grades.
 
 ## Decision log
 
@@ -162,3 +162,4 @@ These are decided in the spec that needs them, not here:
 | 2026-12-10 | FastAPI backend as the product, CLI first, web UI later. |
 | 2026-12-10 | Obsidian through plain Markdown in a `Papyr/` subfolder, after v1. |
 | 2026-12-10 | The reviewer's leftover checks from the old project are adapted in M0. |
+| 2026-12-11 | Gold set: 50 questions (20 single, 15 multi, 7 multi-hop, 8 unanswerable), 30 `dev` / 20 held-out; evidence quotes stay local; Claude Code may read the gold-set papers, quotes and runs during M1–M4; the judge is Sonnet 5.5, decided in spec 002 and built in M4. |
