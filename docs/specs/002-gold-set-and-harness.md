@@ -19,6 +19,7 @@ M1 builds no retrieval, no answering and no API client. It doesn't call the Anth
 5. **The harness** (`make eval-report RUN=<dir>`): every metric from a run's saved output and its grades.
 6. **The judge decision:** which model grades answers, and how it is checked against the owner's grades. It is built in M4, with the LLM client and the cost ledger.
 7. **The measured-prompt check** that CLAUDE.md asks for ("Changing a measured prompt ... fails a test until it's measured again"), deferred from M0 to M1 by spec 001 ("It needs the evaluation folders from M1").
+8. **The developer guide** updated to match: runs live in `runs/` (git-ignored), `evals/<name>/` holds only `measured_prompt.json`, and the "Change a prompt" recipe points at `make eval-report`.
 
 ### Not in scope
 
@@ -34,11 +35,11 @@ M1 builds no retrieval, no answering and no API client. It doesn't call the Anth
 | About 50 questions over 20–30 papers; Claude drafts, the owner checks every one | PROJECT.MD, Quality |
 | `dev` for tuning, a held-out split run once per measured change | PROJECT.MD, Quality; CLAUDE.md, Prompts |
 | Metrics: retrieval recall, citation precision, answer correctness, abstention, cost per answer, 95th-percentile latency | PROJECT.MD, Quality |
-| Evaluation runs are local commands; CI can't run them | PROJECT.MD, Quality |
+| Evaluation runs are local commands; CI can't run them; they use the Batch API | PROJECT.MD, Quality and Budget |
 | No paper text committed; papers named by DOI or title | PROJECT.MD, Invariant 5 |
 | Mix: 20 single-paper, 15 multi-paper, 7 multi-hop (tagged, not scored against a bar in v1), 8 unanswerable. Split: 30 `dev`, 20 held-out, stratified by type and spread across papers | Owner, 2026-12-11 |
 | Committed: questions, answers, paper identities and pages. Local only, git-ignored: the verbatim evidence quotes | Owner, 2026-12-11 |
-| Claude reads the papers the owner picks, in Claude Code sessions, to draft the gold set. This sends their text to Anthropic outside Papyr's own pipeline; it is an explicit, one-off exception to Invariant 5, recorded there | Owner, 2026-12-11 |
+| Claude Code sessions may read the gold-set PDFs, `evals/gold/evidence.local.jsonl` and `runs/` during M1–M4: to draft the gold set, and to debug retrieval and read reports. This sends their text to Anthropic outside Papyr's own pipeline; it is an explicit exception to Invariant 5, recorded there | Owner, 2026-12-11 |
 | The judge is decided in this spec and built in M4: Claude Sonnet 5.5 on the Batch API, accepted only if it agrees with the owner's grades often enough (see Judge) | Owner, 2026-12-11 |
 
 ## Design
@@ -51,7 +52,9 @@ Passages don't exist until M2, and their size isn't chosen until M3, so the gold
 - **A page** is the PDF's physical page, counted from 1, not the number printed on it.
 - **A quote** is a verbatim span from that page, normally one to three sentences. It lives only in the local file.
 
-Text is compared after **normalisation**: Unicode NFKC, lower case, a hyphen at a line end joined to the next word, and every run of whitespace collapsed to one space. Words are the normalised text split on spaces.
+Text is compared after **normalisation**, applied the same way to both sides: Unicode NFKC; lower case; every punctuation character (Unicode category P, which includes hyphens and dashes) and soft hyphen removed; every run of whitespace collapsed to one space. Words are the normalised text split on spaces.
+
+Removing hyphens on both sides is what makes line-end hyphens harmless: a compound split across lines ("micro-" / "cracks") and a word the typesetter split ("Electro-" / "luminescence") both normalise to the same text as the quote ("microcracks", "electroluminescence"), whichever way the quote was written.
 
 ### Files
 
@@ -59,6 +62,7 @@ Text is compared after **normalisation**: Unicode NFKC, lower case, a hyphen at 
 evals/gold/papers.jsonl          # committed: one line per paper
 evals/gold/questions.jsonl       # committed: one line per question
 evals/gold/evidence.local.jsonl  # local only (.gitignore: *.local.*): the quotes
+evals/gold/heldout_log.jsonl     # committed: one line per held-out report
 ```
 
 `papers.jsonl`:
@@ -75,8 +79,8 @@ evals/gold/evidence.local.jsonl  # local only (.gitignore: *.local.*): the quote
  "evidence": [{"id": "q001-e1", "paper": "p01", "page": 4}]}
 ```
 
-- `split` is `dev`, `heldout`, or `unassigned` while drafting (a `checked` question can't be `unassigned` once splits are assigned; see Drafting process); `type` is `single`, `multi`, `multihop` or `unanswerable`; `status` is `draft` or `checked`.
-- `single` has evidence from one paper, `multi` and `multihop` from at least two, `unanswerable` none.
+- `split` is `dev`, `heldout`, or `unassigned` while drafting (splits are assigned once all 50 are checked; see Drafting process); `type` is `single`, `multi`, `multihop` or `unanswerable`; `status` is `draft` or `checked`.
+- `single` has evidence from exactly one paper; `multi` from at least two papers; `multihop` at least two evidence items, from one paper or several (a chain can stay inside one paper); `unanswerable` none.
 - `answer` is a paraphrase, never a quote: for an unanswerable question it says what the library lacks.
 
 `evidence.local.jsonl`:
@@ -89,25 +93,25 @@ evals/gold/evidence.local.jsonl  # local only (.gitignore: *.local.*): the quote
 
 It always checks the committed files, and CI runs that part through a test:
 
-- every line parses, with exactly the fields above, and IDs are unique;
-- every evidence `paper` is in `papers.jsonl`; evidence counts match each type;
+- every line parses, with exactly the fields above and only the allowed values, and IDs are unique;
+- every evidence `paper` is in `papers.jsonl`; evidence matches each type's rule above;
 - no committed file has a `quote` field.
 
 When `evidence.local.jsonl` and the PDFs are present (located through `PAPYR_LIBRARY_DIR`, matched by SHA-256), it also checks:
 
 - every evidence ID has exactly one quote, and every quote one evidence ID;
 - every quote is found, after normalisation, in the text PyMuPDF extracts from the page it names;
-- no committed answer shares a run of 12 or more words with any quote, so answers stay paraphrases.
+- no committed `question` or `answer` shares a run of 12 or more words with any quote, so they stay paraphrases.
 
 It prints the mix by split and type, and the number of questions still `draft`. It exits non-zero on any failure.
 
 ### Drafting process
 
 1. The owner picks 20–30 papers and puts the PDFs in the folder `PAPYR_LIBRARY_DIR` names.
-2. Claude reads them in Claude Code sessions and drafts questions in batches of about 10, each with an answer, evidence and quotes, written straight into the three files with `status: draft`. Unanswerable questions are ones a researcher in the field would plausibly ask, whose answer Claude checked is in none of the papers.
+2. Claude reads them in Claude Code sessions and drafts questions in batches of about 10, each with an answer, evidence and quotes, written straight into the three files with `status: draft` and `split: unassigned`. Unanswerable questions are ones a researcher in the field would plausibly ask, whose answer Claude checked is in none of the papers.
 3. `make gold-check` passes for each batch before the owner sees it.
-4. The owner checks every question, edits it or drops it, and sets `status: checked`. The gold set is done when all 50 are checked and the mix and splits match the decision table.
-5. Splits are assigned once all 50 are checked, stratified by type and spread so that no paper's questions all land in one split.
+4. The owner checks every question, edits it or drops it, and sets `status: checked`.
+5. Splits are assigned once all 50 are checked, stratified by type and spread so that every paper with two or more questions has at least one in each split. The gold set is done when all 50 are checked and assigned, and the mix and splits match the decision table.
 
 ### Run format
 
@@ -116,10 +120,10 @@ M3 and M4 save each run in a local directory, never committed (`.gitignore: runs
 ```
 runs/<run-id>/manifest.json
 runs/<run-id>/answers.jsonl
-runs/<run-id>/grades.jsonl     # added by grading
+runs/<run-id>/grades/<grader>.jsonl   # one file per grader, added by grading
 ```
 
-`manifest.json` holds the run ID, the split, the time, the git commit, the configuration (models, prompt versions, retrieval settings) and a fingerprint of that configuration.
+`manifest.json` holds the run ID, the split, the time, the git commit, the API mode (`batch` or `standard`), the configuration (models, prompt versions, retrieval settings) and a fingerprint of that configuration. The API mode is not part of the fingerprint.
 
 One line of `answers.jsonl` per question:
 
@@ -128,42 +132,55 @@ One line of `answers.jsonl` per question:
  "retrieved": [{"rank": 1, "paper": "<sha256>", "page_start": 4, "page_end": 4, "text": "..."}],
  "answer": "..." , "abstained": false,
  "citations": [{"index": 0, "paper": "<sha256>", "page": 4, "passage": "...", "claim": "..."}],
- "cost_usd": 0.0012, "latency_s": 3.4}
+ "cost_usd": 0.0027, "billed_usd": 0.00135, "latency_s": 3.4}
 ```
 
-A retrieval-only run (M3) leaves `answer` null and `citations` empty. One line of `grades.jsonl` per answered question:
+- `cost_usd` is what the call would cost at **standard** prices: what answering the question costs in real use. `billed_usd` is what was actually billed (half of it on the Batch API).
+- `latency_s` is the time from sending the request to the full reply. In a batch run it measures batch turnaround, not answering, so the harness ignores it there.
+
+A retrieval-only run (M3) leaves `answer` null, `citations` empty and the costs 0.
+
+One line of `grades/<grader>.jsonl` per answered question, where `<grader>` is `owner` or a model ID:
 
 ```json
-{"id": "q001", "grader": "owner", "correctness": "correct",
- "citations": [{"index": 0, "supports": true}]}
+{"id": "q001", "correctness": "correct", "citations": [{"index": 0, "supports": true}]}
 ```
 
-`correctness` is `correct`, `partial` or `incorrect`; `grader` is `owner` or a model ID.
+`correctness` is `correct`, `partial` or `incorrect`. Keeping one file per grader lets calibration compare the owner's grades with the judge's on the same answers.
 
 ### Metrics
 
-Computed per split, and per type within it. `multihop` is reported but excluded from the overall rows until the multi-hop spec gives it bars.
+Computed per split, and per type within it. `multihop` is reported in its own row but excluded from the overall rows until the multi-hop spec gives it bars.
 
-- **Retrieval recall@k** (answerable questions): the share of evidence items covered by the top-k retrieved passages. An item is covered when one passage from the same paper contains a run of words matching at least 80% of the quote's words (longest common run of words, after normalisation). Reported for k = 5, 10 and 20.
+- **Retrieval recall@k** (answerable questions): the share of evidence items, pooled across questions, covered by the top-k retrieved passages. An item is covered when one passage from the same paper contains a run of consecutive words matching at least 80% of the quote's words, rounded up (longest common run of words, after normalisation; a 3-word quote needs all 3). Reported for k = 5, 10 and 20.
 - **Citation precision** (answered questions with citations): the share of graded citations with `supports: true`.
 - **Answer correctness** (answerable questions): correct 1, partial 0.5, incorrect 0, abstained 0, averaged.
 - **Abstention:** on unanswerable questions, the share abstained (higher is better); on answerable ones, the share abstained (false abstention, lower is better).
-- **Cost per answer:** the mean of `cost_usd`, and the run's total.
-- **Latency:** the 95th percentile of `latency_s`, by the nearest-rank method.
+- **Cost per answer:** the mean of `cost_usd` (standard prices), plus the run's total `billed_usd`.
+- **Latency:** the 95th percentile of `latency_s`, by the nearest-rank method, from **standard-mode runs only**. A batch run reports it as "not measured". M4 measures latency with one standard-mode run of `dev` per generation model it considers (about $0.81 for Sonnet 5.5, from PROJECT.MD's $0.027 per answer).
 
 Every metric is reported with its count (for example "17/20"), because 20 held-out questions move a share by 5 points each.
 
-### Harness: `make eval-report RUN=<dir>`
+### Harness: `make eval-report RUN=<dir> [GRADER=<grader>]`
 
-It reads the run's files and the committed gold set, computes the metrics, prints a table and writes `runs/<run-id>/report.json`. It needs no PDFs and no quotes, except for retrieval recall, which needs `evidence.local.jsonl`; without it, recall is reported as "not computed". It refuses a run whose question IDs aren't all in the gold set, or a held-out run whose configuration fingerprint is already in `evals/gold/heldout_log.jsonl`. After a held-out report it appends the fingerprint there, so each measured change sees the held-out split once (CLAUDE.md, "measure the held-out split once").
+It reads the run's files and the committed gold set, computes the metrics, prints a table and writes `runs/<run-id>/report.json`. It needs no PDFs and no quotes, except for retrieval recall, which needs `evidence.local.jsonl`; without it, recall is reported as "not computed".
+
+It uses the grades of `GRADER`; with one grades file, that one; with several and no `GRADER`, it refuses and lists them.
+
+It refuses:
+
+- a run whose question IDs aren't exactly the questions of its manifest's split: none missing, none extra, none from the other split, so held-out questions can't be tuned on under a `dev` label and a held-out report can't come from a subset;
+- a held-out run whose configuration fingerprint is already in `evals/gold/heldout_log.jsonl`.
+
+After a held-out report it appends the fingerprint, the run ID and the date there, so each measured change sees the held-out split once (CLAUDE.md, "measure the held-out split once"). The guard sits in the harness because the harness is the one place every run passes through; M4's run command checks the same log before sending a held-out batch, so a refused run is never paid for.
 
 ### Judge
 
-Claude Sonnet 5.5, through the Batch API, decided here and built in M4. It grades each answered question's correctness against the gold answer, and each citation's support for its claim, and writes `grades.jsonl` with its model ID as `grader`.
+Claude Sonnet 5.5, through the Batch API, decided here and built in M4. It grades each answered question's correctness against the gold answer, and each citation's support for its claim, and writes `grades/<model-id>.jsonl`.
 
-It is accepted only after calibration: the owner grades about 20 `dev` answers by hand, the judge grades the same ones, and the judge is used only if it agrees with the owner on at least 85% of correctness grades and 85% of citation grades. Calibration repeats when the judge's prompt or model changes. The judge prompt follows CLAUDE.md's Prompts procedure in M4.
+It is accepted only after calibration: the owner grades about 20 `dev` answers by hand, the judge grades the same ones, and the judge is used only if it agrees with the owner on at least 85% of correctness grades and 85% of citation grades (proposed; open question 8). Calibration repeats when the judge's prompt or model changes. The judge prompt follows CLAUDE.md's Prompts procedure in M4.
 
-Estimated cost, from PROJECT.MD's figures: grading a 50-question run with Sonnet 5.5 on the Batch API costs about $0.70.
+Estimated cost, from PROJECT.MD's figures: grading a 50-question run with Sonnet 5.5 on the Batch API costs about $0.68 ($0.027 per grade at standard price, halved).
 
 ### Measured-prompt check
 
@@ -173,7 +190,22 @@ Each measured prompt gets `evals/<name>/measured_prompt.json`:
 {"prompt_files": {"src/papyr/answering/prompts/answer_v1.md": "<sha256>"}, "run": "<run-id>"}
 ```
 
-A test hashes every file listed and fails, naming the file, if one no longer matches. CLAUDE.md also names anchors and starter tags; Papyr has none, so the check covers prompt files, and any later measured input file can be listed the same way. Re-measuring updates the hash and the run ID. M1 has no prompts yet, so the test runs over whatever `evals/*/measured_prompt.json` exist (none at first), and its behaviour is tested on fixtures.
+A test finds every `evals/*/measured_prompt.json` under the repository root, hashes every file each lists, and fails, naming the file, if one no longer matches or no longer exists. Re-measuring updates the hash and the run ID. The discovery takes the root as an argument, so its tests run it on a fixture tree; M1 has no prompts yet, so on the real repository it finds none.
+
+CLAUDE.md names "a measured prompt, anchor or starter tag". Papyr has no anchors or starter tags, so the check covers prompt files, and any later measured input file can be listed the same way (open question 9).
+
+### Mutants
+
+These checks guard Invariant 5 or CLAUDE.md's held-out rule, so each gets a mutant in `scripts/mutate.py`, numbered after spec 001's M1–M11:
+
+| Mutant | Fault | Killed by |
+|---|---|---|
+| M12 | The "no `quote` field in committed files" check is skipped | AC1 |
+| M13 | The overlap limit becomes 13 words instead of 12 | AC2 |
+| M14 | The held-out log is never read | AC5 |
+| M15 | The exact-split check accepts a subset of the split | AC5 |
+| M16 | The prompt-hash comparison always passes | AC6 |
+| M17 | A listed prompt file that is missing is skipped | AC6 |
 
 ### Code
 
@@ -181,22 +213,25 @@ A test hashes every file listed and fails, naming the file, if one no longer mat
 
 ## Acceptance criteria
 
-**AC1 — The committed gold set validates.** With no local quotes or PDFs present, `make gold-check` exits 0 on a gold set that follows the format, and exits non-zero naming the line for each of: a duplicate question ID; a line missing `split`; an evidence `paper` not in `papers.jsonl`; a `single` question with evidence from two papers; a `multi` question whose two evidence items come from the same paper; an `unanswerable` question with evidence; a `quote` field in `questions.jsonl`.
+**AC1 — The committed gold set validates.** With no local quotes or PDFs present, `make gold-check` exits 0 on a gold set that follows the format, and exits non-zero naming the line for each of: a duplicate question ID; a line missing `split`; an unknown `type`; an extra field; an evidence `paper` not in `papers.jsonl`; a `single` question with evidence from two papers; a `multi` question whose two evidence items come from the same paper; a `multihop` question with one evidence item; an `unanswerable` question with evidence; a `quote` field in `questions.jsonl`. A `multihop` question with two evidence items from the same paper passes.
 
-**AC2 — Quotes are checked against the PDFs.** With a test PDF generated at test time (never committed), whose page 2 reads "Electroluminescence imaging reveals micro-cracks in monocrystalline cells.":
-- a quote of "electroluminescence imaging reveals micro-cracks" on page 2 passes;
+**AC2 — Quotes are checked against the PDFs.** With a test PDF generated at test time (never committed), whose page 2 holds the sentence "Electroluminescence imaging reveals micro-cracks in monocrystalline cells, which reduce the power output of affected photovoltaic modules over time." (18 words), set with line breaks after "Electro-" and after "micro-":
+- a quote of "Electroluminescence imaging reveals micro-cracks" on page 2 passes, though the PDF splits both words across lines;
+- the same quote written "electroluminescence imaging reveals microcracks" passes;
 - the same quote on page 1 fails, naming the evidence ID and page;
-- a quote split by a line-end hyphen in the PDF ("micro-" / "cracks") still passes;
 - an evidence ID with no quote, and a quote with no evidence ID, each fail;
-- an answer containing 12 consecutive words of a quote fails; one sharing 11 passes.
+- with the whole sentence as a quote, an answer containing its first 12 words fails; an answer sharing only its first 11 passes; a question containing its first 12 words fails.
 
-**AC3 — Retrieval recall.** For a question with two evidence items, where the top 5 passages contain the first quote in full, and the second quote's best passage matches 7 of its 10 words only at rank 12: recall@5 = 0.5, recall@10 = 0.5, recall@20 = 0.5 (7/10 < 80%). Matching 8 of 10 at rank 12 makes recall@20 = 1.0 and recall@10 = 0.5; the same match at rank 10 makes recall@10 = 1.0. A passage from a different paper with the quote in full doesn't count, and neither do two passages holding half the quote each.
+**AC3 — Retrieval recall.** For a question with two evidence items, where the top 5 passages contain the first quote in full, and the second quote's best passage matches 7 of its 10 words only at rank 12: recall@5 = 0.5, recall@10 = 0.5, recall@20 = 0.5 (7 < 8, the rounded-up 80%). Matching 8 of 10 at rank 12 makes recall@20 = 1.0 and recall@10 = 0.5; the same match at rank 10 makes recall@10 = 1.0. A passage from a different paper with the quote in full doesn't count, and neither do two passages holding half the quote each. Pooled over two questions with 2 and 1 evidence items, where only the single item is covered: recall = 1/3, not the per-question mean 0.5.
 
-**AC4 — Answer metrics.** A run over 4 answerable questions graded correct, partial, incorrect, and one abstained, plus 2 unanswerable questions of which 1 abstained: correctness = 1.5/4 = 0.375, false abstention = 1/4, abstention on unanswerable = 1/2. Citations graded true, true, false: citation precision = 2/3. Latencies 1 to 20 seconds: p95 = 19 s. Costs 0.01, 0.02, 0.03: mean $0.02, total $0.06. `multihop` questions appear in their own row and not in the overall row.
+**AC4 — Answer metrics.** Three separate fixture runs:
+- *Grades:* 4 answerable non-multihop questions graded correct, partial, incorrect, and one abstained; 2 unanswerable questions of which 1 abstained; 1 multihop question graded correct; citations graded true, true, false. Overall correctness = 1.5/4 = 0.375 (the multihop question is not in it), the multihop row shows 1/1, false abstention = 1/4, abstention on unanswerable = 1/2, citation precision = 2/3.
+- *Latency:* a standard-mode run with latencies 1 to 20 seconds: p95 = 19 s. The same latencies in a batch-mode run: latency "not measured".
+- *Cost:* a batch-mode run with `cost_usd` 0.01, 0.02, 0.03 and `billed_usd` 0.005, 0.01, 0.015: cost per answer $0.02, total billed $0.03.
 
-**AC5 — The harness guards its inputs.** It refuses a run with a question ID not in the gold set. It refuses a second held-out report with the same configuration fingerprint, and accepts a held-out report with a new one, appending it to the log. Without `evidence.local.jsonl`, it reports recall as "not computed" and still reports every other metric.
+**AC5 — The harness guards its inputs.** It refuses each of: a run with a question ID not in the gold set; a `dev` run containing a held-out question; a held-out run missing one held-out question; a second held-out report with the same configuration fingerprint (also in batch mode, if the first was standard). It accepts a held-out report with a new fingerprint and appends it to the log. With grades from `owner` and from a model ID, it refuses without `GRADER` and uses the named one with it. Without `evidence.local.jsonl`, it reports recall as "not computed" and still reports every other metric.
 
-**AC6 — Measured prompts.** With a fixture `measured_prompt.json` whose hash matches its prompt file, the check passes; after one character of the prompt changes, it fails and names the file.
+**AC6 — Measured prompts.** On a fixture tree with one `measured_prompt.json` whose hash matches its prompt file, the check passes. After one character of the prompt changes, it fails and names the file. After the prompt file is deleted, it fails and names the file.
 
 **AC7 — The gold set is written and checked.** `make gold-check`, run on the owner's machine with the PDFs and the local quotes, exits 0 and prints 50 questions, all `checked`: 20 single, 15 multi, 7 multihop and 8 unanswerable, with 30 `dev` and 20 `heldout`, and every type present in both splits.
 
@@ -209,16 +244,38 @@ A test hashes every file listed and fails, naming the file, if one no longer mat
 
 The design and the acceptance criteria follow each recommendation below. A different answer changes them before any code is written.
 
-1. **The bars.** Proposed, to be revised once in M3/M4 if the first measurements show them clearly wrong, and only with the owner's approval:
-   - retrieval recall@10 ≥ 0.85 for single-paper, ≥ 0.75 for multi-paper (M3's bar);
-   - citation precision ≥ 0.90;
-   - answer correctness ≥ 0.75 single-paper, ≥ 0.60 multi-paper;
-   - abstention on unanswerable ≥ 0.75 (6 of 8), false abstention ≤ 0.10;
-   - cost per answer ≤ $0.03; p95 latency ≤ 20 s.
-2. **The evidence-match rule:** a passage covers a quote when it contains a run matching ≥ 80% of the quote's words. Recommended: as written. Alternatives: an exact substring (stricter, penalises chunk boundaries) or a lower threshold.
-3. **Recall's k:** reported at 5, 10 and 20, with the bar at 10. Recommended: as written.
-4. **The held-out log.** Recommended: committed `evals/gold/heldout_log.jsonl`, enforced by the harness, as designed. The alternative is a convention without enforcement.
+1. **The bars,** per split, with the counts they mean (dev has 12 single, 9 multi, 5 unanswerable questions; held-out 8, 6 and 3). Proposed, to be revised once in M3/M4 if the first measurements show them clearly wrong, and only with the owner's approval:
+
+   | Metric | Bar | dev means | held-out means |
+   |---|---|---|---|
+   | Retrieval recall@10, single (M3's bar) | ≥ 0.85 | ≥ 11/12 items* | ≥ 7/8 items* |
+   | Retrieval recall@10, multi (M3's bar) | ≥ 0.75 | ≥ 14/18 items* | ≥ 9/12 items* |
+   | Citation precision | ≥ 0.90 | over all graded citations | over all graded citations |
+   | Answer correctness, single | ≥ 0.75 | ≥ 9/12 points | ≥ 6/8 points |
+   | Answer correctness, multi | ≥ 0.60 | ≥ 5.5/9 points | ≥ 4/6 points |
+   | Abstention on unanswerable | ≥ 0.60 | ≥ 3/5 | ≥ 2/3 |
+   | False abstention (single and multi) | ≤ 0.10 | ≤ 2/21 | ≤ 1/14 |
+   | Cost per answer, standard prices | ≤ $0.03 | | |
+   | p95 latency, standard-mode run | ≤ 20 s | | |
+
+   \* Assuming one evidence item per single question and two per multi question; the bar is the share, and the counts follow the real number of items.
+
+   The abstention bar is 0.60, not the 0.75 first drafted: with 3 unanswerable questions held out, 0.75 would demand 3/3.
+2. **The evidence-match rule:** a passage covers a quote when it contains a run matching ≥ 80% of the quote's words, rounded up. Recommended: as written. Alternatives: an exact substring (stricter, penalises chunk boundaries) or a lower threshold.
+3. **Recall's k and pooling:** reported at 5, 10 and 20, with the bar at 10, pooled over evidence items (so a multi-paper question with 3 items weighs 3 times a single-paper one). Recommended: as written. The alternative is the mean of per-question recall.
+4. **The held-out log.** Recommended: committed `evals/gold/heldout_log.jsonl`, enforced by the harness, as designed. Consequence: a held-out run can't be reported again after a harness or judge bug fix; the fix gets a new fingerprint only if it changes the configuration. Alternative: allow a re-report of the same run ID (same answers, new grades), never a new run with the same fingerprint.
 5. **PyMuPDF's licence.** PyMuPDF is AGPL-3.0 (or commercial). PROJECT.MD already plans it as the fallback parser. For a public repository with no licence yet, using it is fine for personal use, but it constrains how Papyr could be licensed or distributed later. Recommended: use it, and record the constraint in PROJECT.MD. The alternative for M1 alone is `pypdf` (BSD), with weaker text extraction.
 6. **Where the PDFs live for M1:** recommended `PAPYR_LIBRARY_DIR` in `.env`, pointing at a folder outside the repository. M2 may change how the library is configured.
-7. **Correctness scale:** recommended three levels (correct 1, partial 0.5, incorrect 0). The alternative is binary, which is easier for the judge to match but loses partial credit.
-8. **Smaller design choices I made, for your review:** papers identified by the PDF's SHA-256 (alongside DOI and title); pages counted as the PDF's physical pages; the text normalisation rules; answers must not share 12 or more consecutive words with a quote; latency p95 by the nearest-rank method; `multihop` reported but left out of overall rows; calibration on about 20 `dev` answers. Recommended: as written.
+7. **Correctness scale:** recommended three levels (correct 1, partial 0.5, incorrect 0, and an abstention on an answerable question scores 0). The alternative is binary, which is easier for the judge to match but loses partial credit.
+8. **Calibration:** recommended 85% agreement on correctness and on citations, over about 20 `dev` answers. If the judge falls short: one round of changes to the judge prompt on `dev` (within the `dev` budget), then, if it still falls short, the owner grades every held-out run by hand and `dev` runs on a 10-question sample.
+9. **Smaller design choices I made, for your review:**
+   - papers identified by the PDF's SHA-256 (alongside DOI and title); pages counted as the PDF's physical pages;
+   - the normalisation rules, including removing all punctuation;
+   - `question` and `answer` must not share 12 or more consecutive words with a quote;
+   - `multihop` needs two evidence items, from one paper or several;
+   - splits spread so that every paper with two or more questions has one in each split;
+   - latency p95 by the nearest-rank method, from standard-mode runs only, and cost at standard prices;
+   - `multihop` reported but left out of overall rows;
+   - the `measured_prompt.json` format, and the check covering prompt files only, since Papyr has no anchors or starter tags.
+
+   Recommended: as written.
