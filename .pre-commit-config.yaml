@@ -1,0 +1,27 @@
+# Runs before each commit, and as the first half of `make check`. It runs ruff, mypy and gitleaks,
+# but not pytest: the database tests need the services up, and commits shouldn't.
+# ruff and mypy run in the project's locked environment (uv run), so they match uv.lock and mypy
+# sees the project's typed dependencies.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --force-exclude
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff format --check
+        entry: uv run ruff format --check --force-exclude
+        language: system
+        types_or: [python, pyi]
+      - id: mypy
+        name: mypy (strict)
+        entry: uv run mypy
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 2ca41cc1372d1e939a6a879f18cdc19fc1cac1ce  # frozen: v8.30.0
+    hooks:
+      - id: gitleaks
