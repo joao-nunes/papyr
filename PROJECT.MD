@@ -90,7 +90,7 @@ The reviewer checks every change against these.
 2. **The model's output is untrusted.** The parser that reads a reply is the gate, and it fails closed. Paper text is passed to the model as data, separate from the instructions, and the prompt tells the model never to follow instructions inside it.
 3. **Spending has hard limits.** Every API call goes through one client that writes its cost to the ledger, tagged `dev` or `use`. Once a bucket's budget is used up, the client refuses the call before sending it (see Budget).
 4. **Tests never call the paid API.** They replay recorded responses. Anything that does call the API is an explicit, budgeted command, such as an evaluation run.
-5. **Papers stay on the machine, except for what's sent to answer a question.** Only the retrieved passages and the question go to the Anthropic API. No PDF or paper text is committed to the repository: the gold set names papers by DOI or title, and the PDFs stay in the local folder.
+5. **Papers stay on the machine, except for what's sent to answer a question.** Only the retrieved passages and the question go to the Anthropic API. No PDF or paper text is committed to the repository: the gold set names papers by DOI or title, and the PDFs stay in the local folder. One exception, decided for M1: Claude reads the papers the owner picks for the gold set in Claude Code sessions, to draft it (spec 002).
 6. **Secrets stay out of the code, logs and traces.** The API key comes from the environment or `ant auth login`, never from a file in the repository.
 
 ## Budget
@@ -162,3 +162,4 @@ These are decided in the spec that needs them, not here:
 | 2026-12-10 | FastAPI backend as the product, CLI first, web UI later. |
 | 2026-12-10 | Obsidian through plain Markdown in a `Papyr/` subfolder, after v1. |
 | 2026-12-10 | The reviewer's leftover checks from the old project are adapted in M0. |
+| 2026-12-11 | Gold set: 50 questions (20 single, 15 multi, 7 multi-hop, 8 unanswerable), 30 `dev` / 20 held-out; evidence quotes stay local; Claude drafts from the papers in Claude Code; the judge is Sonnet 5.5, decided in spec 002 and built in M4. |
