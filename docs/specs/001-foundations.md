@@ -82,7 +82,7 @@ ruff and mypy cover `src`, `tests`, `scripts` and `.claude/hooks`. Claude Code r
 | `make test` | `pytest` only |
 | `make mutate` | Runs every mutant; exits non-zero if any survives or is broken |
 | `make up` / `make down` | `docker compose up --wait` / `docker compose down` |
-| `make clean-test-dbs` | Drops every leftover `papyr_test_*` and `papyr_guard_*` database, for example after a killed test session. Not to be run while tests run, since it would drop their databases too |
+| `make clean-test-dbs` | Drops every leftover `papyr_test_*` and `papyr_guard_*` database, for example after a killed test session. It skips any database still in use, so it is safe while tests run |
 
 pre-commit doesn't run pytest. The database tests need the services up, and docs-only commits shouldn't. `make check` and CI run the tests. The mypy hook runs in the project's locked environment (`uv run mypy`), not in an isolated pre-commit environment, so strict mode sees the project's typed dependencies.
 
@@ -102,7 +102,7 @@ A session-scoped pytest fixture connects to the server named by `PAPYR_TEST_DATA
 
 The fixture only ever drops the database it created, whatever the URL names, so pointing the URL at `papyr` can't destroy the real library. Each session gets its own database, so two sessions at once (for example `make test` in two terminals) don't collide.
 
-A session killed before its teardown (SIGKILL, or Ctrl-C twice) leaves its database behind. `make clean-test-dbs` drops those, and the guide lists this under Known issues.
+A session killed before its teardown (SIGKILL, or Ctrl-C twice) leaves its database behind. `make clean-test-dbs` drops those, and the guide lists this under Known issues. It issues a plain `DROP DATABASE` for each, never `WITH (FORCE)`: PostgreSQL refuses to drop a database that has a connection, so a running session's database survives. The script prints each database it skips this way and still exits 0. A session caught in the moment between creating its database and connecting to it can still lose it; that session then fails with PostgreSQL's "does not exist" error, and the guide lists this too.
 
 The migration round-trip test (AC3) creates and drops a database of its own, also named `papyr_test_<random>`, so a failure halfway through can't break the other tests' database.
 
@@ -185,8 +185,8 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 - In the fixture's database, `SELECT extname FROM pg_extension WHERE extname = 'vector'` returns one row.
 - In a database of its own, downgrading to the base revision removes the extension, so the query returns no rows. Upgrading again restores it.
 - The guard is tested without ever pointing at `papyr`: the test creates a stand-in database `papyr_guard_<random>` holding a sentinel table, runs a test session with `PAPYR_TEST_DATABASE_URL` naming it, and checks the stand-in and its table are still there. It then drops the stand-in.
-- After a test session ends, the database it created no longer exists. The outer test runs the session as a subprocess, which prints its database's name, and checks that name, so a concurrent session's database doesn't affect the result.
-- With one leftover `papyr_test_<random>` and one leftover `papyr_guard_<random>` database present, `make clean-test-dbs` drops both, and leaves `papyr` in place.
+- After a test session ends, the database it created no longer exists. The outer test runs the session as a subprocess whose test prints the result of `SELECT current_database()`. The outer test checks that the printed name matches `^papyr_test_[0-9a-f]{8}$` and that `pg_database` has no row with that name, so the example can't pass on an empty or wrong name, and a concurrent session's database doesn't affect it.
+- With one leftover `papyr_test_<random>` and one leftover `papyr_guard_<random>` database present, `make clean-test-dbs`, run from inside a test session, exits 0, drops both, and leaves `papyr` and the running session's own database in place.
 - With PostgreSQL stopped, `make test` fails, and its output names `make up`. It doesn't pass by skipping.
 
 **AC4 — The review gate decides correctly.** Each example runs the hook's `check` mode as described in "Review gate tests", and asserts the whole result: allowed (exit 0, no output) or denied (exit 0, a `deny` decision whose reason contains the quoted words).
@@ -221,7 +221,7 @@ One GitHub Actions workflow on every pull request and push to `main`. It runs `u
 - A mutant naming a test path that doesn't exist is reported as broken, not killed.
 - A mutant whose named tests already fail unmutated is reported as broken, not killed.
 - A mutant in the test repository's `src/papyr` package, caught by a test that imports `papyr`, is reported as killed. The test repository's pytest configuration is copied from this repository's `pyproject.toml`, so the example fails if that file lacks `pythonpath = ["src"]`: the live `papyr` would be imported instead, and the mutant wouldn't be reported killed.
-- With `--timeout 1`, a mutant whose test run sleeps for 10 seconds is reported as broken, and the run finishes in well under 10 seconds.
+- With `--timeout 5`, a mutant that makes its test start a child process that writes its PID to a file and sleeps for 60 seconds, then wait for it, is reported as broken. The baseline passes quickly, so only the mutated run hits the limit. The whole `mutate.py` run finishes in under 15 seconds, and afterwards no process with the recorded PID is alive, so killing only pytest and not its process group fails the example.
 - During a run, and after a run that `mutate.py` is stopped in with SIGINT or SIGKILL, every file in the live working tree is byte-for-byte what it was before, and `git status --porcelain` is unchanged.
 
 **AC7 — The reviewer checks Papyr's invariants.**
@@ -283,4 +283,12 @@ The review of commit 499869e found four gaps in the text added after the second 
 2. **The `src` example uses a package named `papyr` and this repository's pytest configuration,** so it fails if `pyproject.toml` lacks `pythonpath = ["src"]`.
 3. **`mutate.py` takes `--timeout SECONDS` (default 300),** which also covers the baseline run and stops pytest's whole process group. A run that times out makes the mutant broken, not killed, unlike many mutation tools, so a hang fails `make mutate` until a test catches it.
 4. **AC2 compares `docker compose ps -a` with `docker compose config --services`,** so a service that isn't running can't pass by not being listed.
-5. **Smaller choices:** `make clean-test-dbs` also drops `papyr_guard_*` databases and isn't run while tests run; the round-trip database is named `papyr_test_*`; a nested test session prints its database's name for AC3; the guide records that the hook runs on the system Python.
+5. **Smaller choices:** `make clean-test-dbs` also drops `papyr_guard_*` databases (the fourth list makes it safe while tests run); the round-trip database is named `papyr_test_*`; a nested test session prints its database's name for AC3; the guide records that the hook runs on the system Python.
+
+### Added after the fourth spec review (for the owner to confirm)
+
+The review of commit 916c69e found three gaps. I closed them with these choices:
+
+1. **`make clean-test-dbs` is safe while tests run.** It never uses `DROP DATABASE ... WITH (FORCE)`, so PostgreSQL refuses to drop a database that has a connection. The script skips those databases, says so, and exits 0. AC3 runs it from inside a test session and checks that the session's own database survives. This replaces the third review's "isn't run while tests run".
+2. **The timeout example tests the process-group kill.** The mutation starts a sleeping child process, the limit is 5 seconds, the run must finish in under 15, and the child must be dead afterwards.
+3. **The "database no longer exists" example can't pass with an empty or wrong name.** The nested session prints `SELECT current_database()`, and the outer test checks the name's pattern before checking it is gone.
